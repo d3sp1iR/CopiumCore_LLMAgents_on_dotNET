@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using CopiumCore.Api;
 using CopiumCore.Application.Graph;
+using CopiumCore.Infrastructure.Metagraph;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +13,14 @@ namespace CopiumCore.Api.Tests;
 
 public sealed class ApiTests
 {
+    [Fact]
+    public async Task StorageConfigurationRegistersTransportWithoutEnablingGraphWriter()
+    {
+        await using var app = ApiApp.Build(["--CopiumCore:Demo=true", "--Metagraph:BaseUrl=http://127.0.0.1:5080"]);
+        Assert.NotNull(app.Services.GetService<MetagraphStorageClient>());
+        Assert.Null(app.Services.GetService<IChangeWriter>());
+    }
+
     [Fact]
     public async Task DemoRunIsIdempotentAndSerializesSession()
     {
@@ -106,6 +115,9 @@ public sealed class ApiTests
             approve.Headers.TryAddWithoutValidation("If-Match", "1"); approve.Headers.Add("Idempotency-Key", "approve-1");
             var decision = await client.SendAsync(approve);
             Assert.Equal(HttpStatusCode.Accepted, decision.StatusCode);
+            var decidedProposal = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/proposal-sqlite");
+            Assert.Equal(2, decidedProposal.GetProperty("version").GetInt32());
+            Assert.Equal("approved", decidedProposal.GetProperty("status").GetString());
             var audit = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/proposal-sqlite/audit");
             Assert.Equal(1, audit.GetProperty("items").GetArrayLength());
             Assert.Equal("approve", audit.GetProperty("items")[0].GetProperty("action").GetString());

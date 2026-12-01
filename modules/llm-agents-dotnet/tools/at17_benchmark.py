@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Reproducible AT-17 fixture and A/B/C benchmark for the typed groupCode validator."""
+"""AT-17 exploratory cost simulation and optional live Ollama tool-call smoke.
+
+This is not the AT-17 acceptance benchmark: no production validator, storage
+boundary, full model/tool cycle, or stale-set equality is measured here.
+"""
 from __future__ import annotations
 
 import argparse
@@ -165,9 +169,12 @@ def main() -> None:
         "fixture": str(FIXTURE_PATH.relative_to(ROOT)),
         "expectedStaleProposalIds": fixture["expectedStaleProposalIds"],
         "validation": {
-            "B_equals_C_stale_set": results[1]["staleProposals"] == results[2]["staleProposals"] == 1,
+            "B_equals_C_stale_set": None,
+            "B_C_stale_count_matches": results[1]["staleProposals"] == results[2]["staleProposals"] == 1,
             "C_less_reads_than_B": results[2]["graphReads"] < results[1]["graphReads"],
-            "A_is_simulation": not args.live_a,
+            "A_is_simulation": True,
+            "acceptanceStatus": "not_passed",
+            "limitations": "A/B/C results are in-memory cost simulations; liveA only requests tool calls and does not execute tools or recompute proposals. B and C compare counts, not stale ID sets or production storage reads.",
         },
         "results": results,
     }

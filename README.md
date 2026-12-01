@@ -34,4 +34,4 @@ docker build -f modules/llm-agents-dotnet/Dockerfile -t copiumcore-api .
 docker run --rm -p 8080:8080 copiumcore-api
 ```
 
-Инструкция по локальному вертикальному срезу — в [руководстве E1](modules/llm-agents-dotnet/docs/e1.md), описание границ — в [архитектуре](modules/llm-agents-dotnet/docs/architecture.md), фактический ход работ — в [журнале](modules/llm-agents-dotnet/docs/progress.md). Полноценные хранение, авторизация и применение изменений ещё не реализованы.
+Инструкция по локальному вертикальному срезу — в [руководстве E1](modules/llm-agents-dotnet/docs/e1.md), описание границ — в [архитектуре](modules/llm-agents-dotnet/docs/architecture.md), фактический ход работ — в [журнале](modules/llm-agents-dotnet/docs/progress.md). Состояние транспортного клиента Metagraph Storage и ограничения его подключения описаны в [отдельном документе](modules/llm-agents-dotnet/docs/metagraph-storage.md). Полноценные хранение, авторизация и применение изменений ещё не реализованы.

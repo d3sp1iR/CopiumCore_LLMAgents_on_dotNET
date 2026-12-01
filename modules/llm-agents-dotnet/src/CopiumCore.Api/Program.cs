@@ -1,6 +1,7 @@
 using CopiumCore.Api;
 using CopiumCore.Application.Graph;
 using CopiumCore.Infrastructure.Graph;
+using CopiumCore.Infrastructure.Metagraph;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using CopiumCore.Infrastructure.GigaChat;
 
@@ -16,6 +17,8 @@ public static class ApiApp
         if (builder.Configuration.GetValue<bool>("CopiumCore:UseSqlite"))
             SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
         builder.Services.AddSingleton<DemoStore>();
+        if (builder.Configuration["Metagraph:BaseUrl"] is { Length: > 0 } storageUrl)
+            builder.Services.AddMetagraphStorage(new Uri(storageUrl, UriKind.Absolute));
         if (builder.Configuration["Graph:Url"] is { Length: > 0 } configuredGraphUrl)
         {
             var graphBase = new Uri(configuredGraphUrl.TrimEnd('/') + "/");

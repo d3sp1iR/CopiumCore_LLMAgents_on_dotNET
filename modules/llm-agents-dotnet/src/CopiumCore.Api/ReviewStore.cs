@@ -108,7 +108,7 @@ public sealed class SqliteReviewStore(IConfiguration configuration, ILogger<Sqli
         await InitializeAsync(cancellationToken);
         await using var connection = await OpenAsync(cancellationToken);
         var command = connection.CreateCommand();
-        command.CommandText = "SELECT id,run_id,status,target_object_id,field,before_json,after_json,reason,evidence_json FROM proposals WHERE id=$id";
+        command.CommandText = "SELECT id,run_id,status,target_object_id,field,before_json,after_json,reason,evidence_json,version FROM proposals WHERE id=$id";
         command.Parameters.AddWithValue("$id", id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
@@ -253,6 +253,6 @@ public sealed class SqliteReviewStore(IConfiguration configuration, ILogger<Sqli
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken token) { var connection = new SqliteConnection(connectionString); await connection.OpenAsync(token); return connection; }
-    private static ProposalView ReadProposal(SqliteDataReader reader) => new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), JsonDocument.Parse(reader.GetString(5)).RootElement.Clone(), JsonDocument.Parse(reader.GetString(6)).RootElement.Clone(), reader.GetString(7), JsonSerializer.Deserialize<SourceRef[]>(reader.GetString(8)) ?? []);
+    private static ProposalView ReadProposal(SqliteDataReader reader) => new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), JsonDocument.Parse(reader.GetString(5)).RootElement.Clone(), JsonDocument.Parse(reader.GetString(6)).RootElement.Clone(), reader.GetString(7), JsonSerializer.Deserialize<SourceRef[]>(reader.GetString(8)) ?? [], reader.GetInt32(9));
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

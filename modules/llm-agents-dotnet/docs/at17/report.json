@@ -5,9 +5,12 @@
     "proposal-042"
   ],
   "validation": {
-    "B_equals_C_stale_set": true,
+    "B_equals_C_stale_set": null,
+    "B_C_stale_count_matches": true,
     "C_less_reads_than_B": true,
-    "A_is_simulation": false
+    "A_is_simulation": true,
+    "acceptanceStatus": "not_passed",
+    "limitations": "A/B/C results are in-memory cost simulations; liveA only requests tool calls and does not execute tools or recompute proposals. B and C compare counts, not stale ID sets or production storage reads."
   },
   "results": [
     {
