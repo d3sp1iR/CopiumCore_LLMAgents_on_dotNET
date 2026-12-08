@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Text.Json;
 using CopiumCore.Application.Graph;
+using CopiumCore.Infrastructure.Metagraph;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
@@ -21,7 +22,7 @@ public interface IAgentExecutor
     Task<ExecutionResult> ExecuteAsync(ExecutionRequest request, CancellationToken cancellationToken);
 }
 
-public sealed class AgentExecutor(IChatClient chatClient, IGraphReader graphReader) : IAgentExecutor
+public sealed class AgentExecutor(IChatClient chatClient, IGraphReader graphReader, MetagraphStorageClient? storage = null) : IAgentExecutor
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -47,6 +48,26 @@ public sealed class AgentExecutor(IChatClient chatClient, IGraphReader graphRead
         }
 
         var tool = AIFunctionFactory.Create(GetObject, "getObject", "Read a metagraph object by ID.");
+        var tools = new List<AITool> { tool };
+        if (storage is not null)
+        {
+            [Description("Execute the approved structured query template against the metagraph.")]
+            async Task<StructuredQueryResponse> QueryMetagraph(string elementType, string field, string value, int take, CancellationToken token)
+            {
+                var query = new StructuredQueryRequest(elementType, [new FilterClauseDto(field, "eq", new TypedLiteral("string", JsonSerializer.SerializeToElement(value)))], Take: take, Revision: null);
+                return await storage.ExecuteStructuredQueryAsync(query, token);
+            }
+
+            [Description("Search agent memory in the current scope.")]
+            async Task<IReadOnlyList<MemoryItemDto>> SearchMemory(string queryText, int limit, CancellationToken token)
+            {
+                var scope = new MemoryScopeDto("agent-runtime", request.UserId, null, null);
+                return await storage.SearchMemoryAsync(new MemorySearchRequest(scope, "Episodic", queryText, Limit: limit), token);
+            }
+
+            tools.Add(AIFunctionFactory.Create(QueryMetagraph, "queryMetagraph", "Run the approved structured query template."));
+            tools.Add(AIFunctionFactory.Create(SearchMemory, "searchMemory", "Search scoped agent memory."));
+        }
         var agent = chatClient.AsAIAgent(
             instructions: "Use getObject to read the objects needed for the user's request. Copy object IDs exactly as written in the user request or returned by tools; never add prefixes, alter IDs or invent IDs. First read the exact application ID provided by the user, then read the decisionId returned by that object. Never invent sources. " +
                 "Return only raw JSON without Markdown code fences or extra text, with outcome (answered, insufficientEvidence or proposalCreated), summary (string), " +
@@ -59,7 +80,7 @@ public sealed class AgentExecutor(IChatClient chatClient, IGraphReader graphRead
                 "Cite both objects with their exact versions. Do not claim a supportedBy relation. " +
                 "field in evidence, if present, must be an exact top-level attribute name. " +
                 "If evidence is insufficient, return insufficientEvidence without a proposalCandidate.",
-            name: "E1GraphReader", tools: [tool]);
+            name: "E1GraphReader", tools: tools);
         var session = await agent.CreateSessionAsync(cancellationToken);
         var prompt = request.Input;
         for (var attempt = 0; attempt < 2; attempt++)
