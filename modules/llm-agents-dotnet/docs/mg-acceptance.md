@@ -19,8 +19,8 @@
 | MG-02 snapshot/tools | passed (autonomous typed slice) | `StorageLifecycleFixtureTests.HeadSnapshotMemoryProposalDecisionAndHistoricalReadRoundTrip` and `RuntimeStorageEndToEndTests.RuntimeUsesOneSnapshotAndPersistsSearchableScopedMemory`; one revision is asserted for all runtime element reads. |
 | MG-03 memory | passed (autonomous typed slice) | Runtime E2E writes and searches scoped Episodic memory; fixture asserts agent/user/session/task isolation fields. |
 | MG-04 full cycle | passed (autonomous fixture) | `StorageLifecycleFixtureTests` asserts Pending, reviewer decision, Approved, committed revision 43, old revision value and new revision value; API fixture lifecycle test also passes. |
-| MG-05 conflicts/reconciliation | partial | Durable `reconciling` state and no automatic write retry are implemented; event-based reconciliation now confirms only matching `ProposalCommitted` events. A full response-loss fixture with remote-side commit and API reconciliation query is still needed. |
-| MG-06 events/FR-15 | partial | SQLite outbox retry, HTTP event sink, Storage event client, in-memory duplicate/gap cursor, and SQLite cursor persistence are tested. A hosted poller and field-sensitive FR-15 invalidation are not yet demonstrated. |
+| MG-05 conflicts/reconciliation | partial | Durable `reconciling` state and no automatic write retry are implemented; a hosted event poller and `POST /proposals/{id}/reconcile` API now confirm matching `ProposalCommitted` events. A remote-side response-loss fixture is still needed. |
+| MG-06 events/FR-15 | partial | SQLite outbox retry, HTTP event sink, Storage event client, duplicate/gap cursor, SQLite cursor persistence and hosted poller are implemented. Field-sensitive FR-15 invalidation is not yet demonstrated. |
 | MG-07 live server | skipped | No live Storage URL, credentials or isolated dataset were provided. Loopback tests are explicitly not substituted for MG-07. |
 
 ## Commands and result

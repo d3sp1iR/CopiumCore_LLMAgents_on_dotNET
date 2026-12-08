@@ -15,6 +15,7 @@ public interface IReviewStore
     Task<bool> AttachRemoteAsync(string id, string remoteProposalId, ulong snapshotRevision, string remoteStatus, CancellationToken cancellationToken = default);
     Task<bool> MarkReconcilingAsync(string id, string operation, string reason, CancellationToken cancellationToken = default);
     Task<bool> SaveRemoteDecisionAsync(string id, int expectedVersion, string remoteStatus, ulong? committedRevision, CancellationToken cancellationToken = default);
+    Task<bool> ReconcileRemoteAsync(string remoteProposalId, string remoteStatus, ulong? committedRevision, CancellationToken cancellationToken = default);
     Task<ReviewDecision?> DecideAsync(string id, string decision, string? reason, int expectedVersion, string idempotencyKey, string? operationIdOverride = null, CancellationToken cancellationToken = default);
     Task<ReviewDecision?> BeginApplyAsync(string id, int expectedVersion, string idempotencyKey, string operationId, CancellationToken cancellationToken = default);
     Task<ReviewDecision?> CompleteApplyAsync(string id, int applyingVersion, string idempotencyKey, string operationId, CancellationToken cancellationToken = default);
@@ -150,6 +151,15 @@ public sealed class SqliteReviewStore(IConfiguration configuration, ILogger<Sqli
         var command = connection.CreateCommand(); command.CommandText = "UPDATE proposals SET status=$status,version=version+1,remote_status=$remote,committed_revision=$committed WHERE id=$id AND version=$version AND status='pendingReview'";
         command.Parameters.AddWithValue("$status", remoteStatus.Equals("Approved", StringComparison.OrdinalIgnoreCase) ? "approved" : remoteStatus.Equals("Rejected", StringComparison.OrdinalIgnoreCase) ? "rejected" : "reconciling");
         command.Parameters.AddWithValue("$remote", remoteStatus); command.Parameters.AddWithValue("$committed", (object?)committedRevision ?? DBNull.Value); command.Parameters.AddWithValue("$id", id); command.Parameters.AddWithValue("$version", expectedVersion);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    public async Task<bool> ReconcileRemoteAsync(string remoteProposalId, string remoteStatus, ulong? committedRevision, CancellationToken cancellationToken = default)
+    {
+        await InitializeAsync(cancellationToken); await using var connection = await OpenAsync(cancellationToken);
+        var command = connection.CreateCommand();
+        command.CommandText = "UPDATE proposals SET status='approved',version=version+1,remote_status=$remote,committed_revision=$committed,reconciling_reason=NULL WHERE remote_proposal_id=$remoteId AND status='reconciling'";
+        command.Parameters.AddWithValue("$remote", remoteStatus); command.Parameters.AddWithValue("$committed", (object?)committedRevision ?? DBNull.Value); command.Parameters.AddWithValue("$remoteId", remoteProposalId);
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 

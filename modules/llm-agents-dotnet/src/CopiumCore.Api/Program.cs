@@ -56,6 +56,11 @@ public static class ApiApp
             else
                 builder.Services.AddSingleton<IEventSink, LoggingEventSink>();
             builder.Services.AddHostedService<OutboxDispatcher>();
+            if (builder.Configuration["Metagraph:BaseUrl"] is { Length: > 0 })
+            {
+                builder.Services.AddSingleton<StorageEventCursorStore>();
+                builder.Services.AddHostedService<StorageEventPoller>();
+            }
         }
         if (demo && builder.Configuration.GetValue<bool>("CopiumCore:UseLocalModel"))
         {
@@ -236,6 +241,20 @@ public static class ApiApp
             var reviewStore = services.GetService<IReviewStore>();
             if (reviewStore is null) return Problem(context, 503, "DEPENDENCY_UNAVAILABLE");
             return Results.Ok(new { items = await reviewStore.AuditAsync(id, context.RequestAborted) });
+        });
+        api.MapPost("/proposals/{id}/reconcile", async (string id, HttpContext context, IServiceProvider services) =>
+        {
+            var reviewStore = services.GetService<IReviewStore>();
+            var storage = services.GetService<MetagraphStorageClient>();
+            if (reviewStore is null || storage is null) return Problem(context, 503, "DEPENDENCY_UNAVAILABLE");
+            var proposal = await reviewStore.GetAsync(id, context.RequestAborted);
+            if (proposal is null) return Problem(context, 404, "NOT_FOUND");
+            if (string.IsNullOrWhiteSpace(proposal.RemoteProposalId)) return Problem(context, 409, "REMOTE_ID_UNAVAILABLE");
+            var events = await storage.GetEventsAsync(0, context.RequestAborted);
+            var result = StorageReconciliation.FromEvents(proposal.RemoteProposalId, events);
+            if (!result.Confirmed) return Results.Accepted(value: new { status = "reconciling", remoteProposalId = result.RemoteProposalId });
+            await reviewStore.ReconcileRemoteAsync(result.RemoteProposalId, result.Status, result.CommittedRevision, context.RequestAborted);
+            return Results.Ok(result);
         });
         api.MapGet("/proposals/{id}/staleness", async (string id, HttpContext context, IServiceProvider services) =>
         {
