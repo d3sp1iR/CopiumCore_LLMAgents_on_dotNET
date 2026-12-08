@@ -21,6 +21,16 @@ public sealed class StorageEventCursorTests
         Assert.Empty(cursor.Accept([Event("e-11", 11)]));
     }
 
+    [Fact]
+    public void ReconciliationConfirmsProposalOnlyFromMatchingCommitEvent()
+    {
+        var unrelated = StorageReconciliation.FromEvents("remote-1", [Event("other", 43)]);
+        Assert.False(unrelated.Confirmed);
+        var committed = StorageReconciliation.FromEvents("remote-1", [new StorageEvent("e-44", 44, "ProposalCommitted", "remote-1", DateTimeOffset.UtcNow)]);
+        Assert.True(committed.Confirmed);
+        Assert.Equal(44UL, committed.CommittedRevision);
+    }
+
     private static StorageEvent Event(string id, ulong revision) =>
         new(id, revision, "ElementUpdated", "Atom#1", DateTimeOffset.UtcNow, JsonSerializer.SerializeToElement(new { }));
 }
