@@ -67,6 +67,12 @@ public sealed class MetagraphStorageClient
         { Content = JsonContent.Create(decision, options: JsonOptions) }, cancellationToken);
     }
 
+    public Task<IReadOnlyList<StorageEvent>> GetEventsAsync(ulong sinceRevision, CancellationToken cancellationToken = default)
+    {
+        var path = "/api/v1/events/stream?sinceRevision=" + sinceRevision.ToString(CultureInfo.InvariantCulture);
+        return SendAsync<IReadOnlyList<StorageEvent>>(new HttpRequestMessage(HttpMethod.Get, path), cancellationToken);
+    }
+
     public Task<StructuredQueryResponse> ExecuteStructuredQueryAsync(StructuredQueryRequest request,
         CancellationToken cancellationToken = default)
     {
