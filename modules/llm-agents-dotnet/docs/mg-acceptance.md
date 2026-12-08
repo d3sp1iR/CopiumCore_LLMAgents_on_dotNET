@@ -4,7 +4,7 @@
 
 ## Среда
 
-- Repository commit before this report: `08c12dc`.
+- Repository acceptance baseline is the current committed tree; the report is updated after each autonomous release-profile change.
 - .NET SDK: `10.0.100` (`global.json`).
 - Storage contract: `contracts/Metagraph_Storage_OpenAPI.yaml`, SHA-256 `ab299fef05b2c6c9bcaf914cb3b7f788b95f4d91172ccd965529149029c648f0`.
 - Live Storage URL: **not configured** (`METAGRAPH__BASEURL`, `STORAGE_URL` and `METAGRAPH_BASE_URL` absent).
@@ -15,7 +15,7 @@
 
 | Test | Status | Evidence |
 |---|---|---|
-| MG-01 transport | passed (autonomous) | `MetagraphStorageClientTests.RealHttpPreservesPathsRevisionsAndProposalPayload`, numeric `ulong` and encoded `Atom#101`; 25 Infrastructure tests pass. |
+| MG-01 transport | passed (autonomous) | `MetagraphStorageClientTests.RealHttpPreservesPathsRevisionsAndProposalPayload`, numeric `ulong` and encoded `Atom#101`; 27 Infrastructure tests pass. |
 | MG-02 snapshot/tools | passed (autonomous typed slice) | `StorageLifecycleFixtureTests.HeadSnapshotMemoryProposalDecisionAndHistoricalReadRoundTrip` and `RuntimeStorageEndToEndTests.RuntimeUsesOneSnapshotAndPersistsSearchableScopedMemory`; one revision is asserted for all runtime element reads. |
 | MG-03 memory | passed (autonomous typed slice) | Runtime E2E writes and searches scoped Episodic memory; fixture asserts agent/user/session/task isolation fields. |
 | MG-04 full cycle | passed (autonomous fixture) | `StorageLifecycleFixtureTests` asserts Pending, reviewer decision, Approved, committed revision 43, old revision value and new revision value; API fixture lifecycle test also passes. |
@@ -35,13 +35,13 @@ Latest complete test counts:
 
 - Domain: 11
 - AgentRuntime: 26
-- Infrastructure: 25
+- Infrastructure: 30
 - TestGraphApi: 4
-- API: 16
-- Total: **82 passed**
+- API: 18
+- Total: **89 passed**
 
-The first concurrent solution test invocation had one transient API test-host timeout in `DemoRunIsIdempotentAndSerializesSession`; rerunning `dotnet test` for `CopiumCore.Api.Tests` immediately afterwards passed 16/16.
+The first concurrent solution test invocation had one transient API test-host timeout in `DemoRunIsIdempotentAndSerializesSession`; the latest complete rerun passed API 18/18 and the full solution passed 89/89.
 
 ## Interpretation
 
-This report proves the autonomous contract and fixture profile only. It does not claim live Storage compatibility, live OTLP export, or delivery to an external event bus. MG-05 and MG-06 remain partial and block a claim of complete E4. To close MG-07, provide an accessible Storage endpoint, authentication method, isolated dataset and safe test credentials.
+This report proves the autonomous contract and fixture profile only. It does not claim live Storage compatibility, live OTLP export, or delivery to an external event bus. Authorization uses the injectable identity adapter with a header implementation only for the autonomous profile. MetaQuery remains a restricted structured-query template. MG-07/live E4 remains skipped until a live Storage URL, authentication method and isolated dataset are provided. To close MG-07, provide an accessible Storage endpoint, authentication method, isolated dataset and safe test credentials.
