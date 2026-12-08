@@ -230,7 +230,7 @@ public sealed class DemoStore
         }
         catch (Exception ex)
         {
-            logger.LogError("Run {RunId} failed: {ErrorType}", run.Id, ex.GetType().Name);
+            logger.LogError(ex, "Run {RunId} failed: {ErrorType}: {Message}", run.Id, ex.GetType().Name, ex.Message);
             lock (gate) { run.Status = "failed"; run.ErrorCode = ex is InvalidDataException ? "INVALID_MODEL_OUTPUT" : "EXECUTION_FAILED"; }
             if (runStore is not null) await runStore.SaveRunAsync(run, CancellationToken.None);
         }

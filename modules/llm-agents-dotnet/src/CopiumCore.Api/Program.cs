@@ -4,6 +4,9 @@ using CopiumCore.Infrastructure.Graph;
 using CopiumCore.Infrastructure.Metagraph;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using CopiumCore.Infrastructure.GigaChat;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 
 var app = ApiApp.Build(args);
 app.Run();
@@ -14,6 +17,16 @@ public static class ApiApp
     {
         var builder = WebApplication.CreateBuilder(args);
         var demo = builder.Configuration.GetValue<bool>("CopiumCore:Demo");
+        builder.Services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService("CopiumCore.Api"))
+            .WithTracing(tracing =>
+            {
+                tracing.AddSource("CopiumCore", "CopiumCore.MetagraphStorage");
+                tracing.AddAspNetCoreInstrumentation();
+                tracing.AddHttpClientInstrumentation();
+                if (builder.Configuration["OpenTelemetry:OtlpEndpoint"] is { Length: > 0 } endpoint)
+                    tracing.AddOtlpExporter(options => options.Endpoint = new Uri(endpoint));
+            });
         if (builder.Configuration.GetValue<bool>("CopiumCore:UseSqlite"))
             SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
         if (builder.Configuration.GetValue<bool>("CopiumCore:UseSqlite"))
@@ -38,7 +51,10 @@ public static class ApiApp
             builder.Services.AddSingleton<IReviewStore>(services => services.GetRequiredService<SqliteReviewStore>());
             builder.Services.AddSingleton<SqliteRunStore>();
             builder.Services.AddSingleton<IRunStore>(services => services.GetRequiredService<SqliteRunStore>());
-            builder.Services.AddSingleton<IEventSink, LoggingEventSink>();
+            if (builder.Configuration["EventBus:Url"] is { Length: > 0 } eventBusUrl)
+                builder.Services.AddSingleton<IEventSink>(_ => new HttpEventSink(new HttpClient(), new Uri(eventBusUrl, UriKind.Absolute)));
+            else
+                builder.Services.AddSingleton<IEventSink, LoggingEventSink>();
             builder.Services.AddHostedService<OutboxDispatcher>();
         }
         if (demo && builder.Configuration.GetValue<bool>("CopiumCore:UseLocalModel"))

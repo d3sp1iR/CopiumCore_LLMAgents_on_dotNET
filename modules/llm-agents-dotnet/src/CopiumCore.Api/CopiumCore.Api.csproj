@@ -2,6 +2,10 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
     <PackageReference Include="SQLitePCLRaw.provider.sqlite3" Version="2.1.11" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
     <ProjectReference Include="../CopiumCore.Application/CopiumCore.Application.csproj" />
     <ProjectReference Include="../CopiumCore.Infrastructure/CopiumCore.Infrastructure.csproj" />
     <ProjectReference Include="../CopiumCore.AgentRuntime/CopiumCore.AgentRuntime.csproj" />

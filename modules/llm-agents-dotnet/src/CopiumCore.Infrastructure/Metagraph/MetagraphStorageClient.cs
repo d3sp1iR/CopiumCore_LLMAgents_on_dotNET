@@ -126,7 +126,7 @@ public sealed class MetagraphStorageClient
     {
         using var activity = ActivitySource.StartActivity("MetagraphStorage.http", ActivityKind.Client);
         activity?.SetTag("http.request.method", request.Method.Method);
-        activity?.SetTag("url.path", request.RequestUri?.AbsolutePath);
+        activity?.SetTag("url.path", request.RequestUri?.IsAbsoluteUri == true ? request.RequestUri.AbsolutePath : request.RequestUri?.ToString());
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (client.Timeout != Timeout.InfiniteTimeSpan) timeout.CancelAfter(client.Timeout);
         cancellationToken = timeout.Token;

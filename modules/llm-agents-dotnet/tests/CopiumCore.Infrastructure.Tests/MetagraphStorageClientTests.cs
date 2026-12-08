@@ -105,7 +105,7 @@ public sealed class MetagraphStorageClientTests
             return context;
         });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new MetagraphStorageClient(http).GetHealthAsync());
-        (await server).Response.Abort();
+        try { (await server).Response.Abort(); } catch (HttpListenerException) { }
 
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
