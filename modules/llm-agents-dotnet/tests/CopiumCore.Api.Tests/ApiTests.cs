@@ -196,7 +196,11 @@ public sealed class ApiTests
             await Task.Delay(300);
             Assert.Equal(createdCount, sink.Events.Count(item => item.EventId == "evt-proposal-sqlite"));
             using var approve = new HttpRequestMessage(HttpMethod.Post, "/api/llm/v1/proposals/proposal-sqlite/approve");
+            using var unauthorized = new HttpRequestMessage(HttpMethod.Post, "/api/llm/v1/proposals/proposal-sqlite/approve");
+            unauthorized.Headers.TryAddWithoutValidation("If-Match", "1"); unauthorized.Headers.Add("Idempotency-Key", "unauthorized");
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(unauthorized)).StatusCode);
             approve.Headers.TryAddWithoutValidation("If-Match", "1"); approve.Headers.Add("Idempotency-Key", "approve-1");
+            approve.Headers.Add("X-User-Id", "reviewer-1"); approve.Headers.Add("X-Role", "reviewer");
             var decision = await client.SendAsync(approve);
             Assert.Equal(HttpStatusCode.Accepted, decision.StatusCode);
             var decidedProposal = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/proposal-sqlite");
@@ -208,9 +212,11 @@ public sealed class ApiTests
             Assert.Equal("approved", audit.GetProperty("items")[0].GetProperty("status").GetString());
             using var replay = new HttpRequestMessage(HttpMethod.Post, "/api/llm/v1/proposals/proposal-sqlite/approve");
             replay.Headers.TryAddWithoutValidation("If-Match", "1"); replay.Headers.Add("Idempotency-Key", "approve-1");
+            replay.Headers.Add("X-User-Id", "reviewer-1"); replay.Headers.Add("X-Role", "reviewer");
             Assert.Equal(HttpStatusCode.Accepted, (await client.SendAsync(replay)).StatusCode);
             using var conflict = new HttpRequestMessage(HttpMethod.Post, "/api/llm/v1/proposals/proposal-sqlite/approve");
             conflict.Headers.TryAddWithoutValidation("If-Match", "1"); conflict.Headers.Add("Idempotency-Key", "approve-2");
+            conflict.Headers.Add("X-User-Id", "reviewer-1"); conflict.Headers.Add("X-Role", "reviewer");
             Assert.Equal(HttpStatusCode.Conflict, (await client.SendAsync(conflict)).StatusCode);
         }
         finally
@@ -253,6 +259,8 @@ public sealed class ApiTests
             using var reject = new HttpRequestMessage(HttpMethod.Post, "/api/llm/v1/proposals/graph-proposal/reject");
             reject.Headers.TryAddWithoutValidation("If-Match", "1");
             reject.Headers.Add("Idempotency-Key", "concurrent-reject");
+            approve.Headers.Add("X-User-Id", "reviewer-1"); approve.Headers.Add("X-Role", "reviewer");
+            reject.Headers.Add("X-User-Id", "reviewer-1"); reject.Headers.Add("X-Role", "reviewer");
             var responses = await Task.WhenAll(client.SendAsync(approve), client.SendAsync(reject));
             Assert.Equal(1, responses.Count(response => response.StatusCode is HttpStatusCode.Accepted or HttpStatusCode.OK));
             Assert.Equal(1, responses.Count(response => response.StatusCode == HttpStatusCode.Conflict));

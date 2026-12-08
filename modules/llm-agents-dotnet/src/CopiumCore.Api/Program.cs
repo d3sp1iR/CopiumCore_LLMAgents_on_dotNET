@@ -223,6 +223,7 @@ public static class ApiApp
         });
         api.MapPost("/proposals/{id}/approve", async (string id, HttpRequest request, HttpContext context, IServiceProvider services) =>
         {
+            if (!TryGetReviewer(context, out var reviewer)) return Problem(context, 403, "REVIEWER_REQUIRED");
             var reviewStore = services.GetService<IReviewStore>();
             if (reviewStore is null) return Problem(context, 503, "DEPENDENCY_UNAVAILABLE");
             if (!int.TryParse(request.Headers.IfMatch.ToString().Trim('"', 'W', '/'), out var version)) return Problem(context, 428, "PRECONDITION_REQUIRED");
@@ -269,12 +270,13 @@ public static class ApiApp
         });
         api.MapPost("/proposals/{id}/reject", async (string id, HttpRequest request, HttpContext context, IServiceProvider services) =>
         {
+            if (!TryGetReviewer(context, out var reviewer)) return Problem(context, 403, "REVIEWER_REQUIRED");
             var reviewStore = services.GetService<IReviewStore>();
             if (reviewStore is null) return Problem(context, 503, "DEPENDENCY_UNAVAILABLE");
             if (!int.TryParse(request.Headers.IfMatch.ToString().Trim('"', 'W', '/'), out var version)) return Problem(context, 428, "PRECONDITION_REQUIRED");
             var key = request.Headers["Idempotency-Key"].ToString();
             if (string.IsNullOrWhiteSpace(key)) return Problem(context, 400, "VALIDATION_ERROR");
-            var result = await reviewStore.DecideAsync(id, "reject", "Rejected by reviewer", version, key, cancellationToken: context.RequestAborted);
+            var result = await reviewStore.DecideAsync(id, "reject", $"Rejected by reviewer {reviewer}", version, key, cancellationToken: context.RequestAborted);
             return result is null ? Problem(context, 409, "PROPOSAL_CONFLICT") : Results.Ok(result);
         });
         return app;
@@ -299,6 +301,13 @@ public static class ApiApp
             }
         }
         return reasons;
+    }
+
+    private static bool TryGetReviewer(HttpContext context, out string reviewer)
+    {
+        reviewer = context.Request.Headers["X-User-Id"].ToString();
+        var role = context.Request.Headers["X-Role"].ToString();
+        return !string.IsNullOrWhiteSpace(reviewer) && string.Equals(role, "reviewer", StringComparison.OrdinalIgnoreCase);
     }
 
     private static IResult Problem(HttpContext context, int status, string code) => Results.Problem(
