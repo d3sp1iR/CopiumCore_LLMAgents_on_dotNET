@@ -1,0 +1,47 @@
+# Metagraph Storage acceptance evidence
+
+Дата прогона: 2026-12-09. Профиль: автономный HTTP loopback fixture, не live Storage.
+
+## Среда
+
+- Repository commit before this report: `08c12dc`.
+- .NET SDK: `10.0.100` (`global.json`).
+- Storage contract: `contracts/Metagraph_Storage_OpenAPI.yaml`, SHA-256 `ab299fef05b2c6c9bcaf914cb3b7f788b95f4d91172ccd965529149029c648f0`.
+- Live Storage URL: **not configured** (`METAGRAPH__BASEURL`, `STORAGE_URL` and `METAGRAPH_BASE_URL` absent).
+- Live OTLP collector: **not configured** (`OpenTelemetry:OtlpEndpoint` absent).
+- Live event bus: **not configured** (`EventBus:Url` absent).
+
+## Matrix
+
+| Test | Status | Evidence |
+|---|---|---|
+| MG-01 transport | passed (autonomous) | `MetagraphStorageClientTests.RealHttpPreservesPathsRevisionsAndProposalPayload`, numeric `ulong` and encoded `Atom#101`; 25 Infrastructure tests pass. |
+| MG-02 snapshot/tools | passed (autonomous typed slice) | `StorageLifecycleFixtureTests.HeadSnapshotMemoryProposalDecisionAndHistoricalReadRoundTrip` and `RuntimeStorageEndToEndTests.RuntimeUsesOneSnapshotAndPersistsSearchableScopedMemory`; one revision is asserted for all runtime element reads. |
+| MG-03 memory | passed (autonomous typed slice) | Runtime E2E writes and searches scoped Episodic memory; fixture asserts agent/user/session/task isolation fields. |
+| MG-04 full cycle | passed (autonomous fixture) | `StorageLifecycleFixtureTests` asserts Pending, reviewer decision, Approved, committed revision 43, old revision value and new revision value; API fixture lifecycle test also passes. |
+| MG-05 conflicts/reconciliation | partial | Durable `reconciling` state and no automatic write retry are implemented and tested at state/transport level; a full response-loss Storage fixture with remote-side commit is not yet present. |
+| MG-06 events/FR-15 | partial | SQLite outbox retry and HTTP event sink are tested; Storage event cursor, duplicate/gap processing and field-sensitive FR-15 event invalidation are not yet demonstrated. |
+| MG-07 live server | skipped | No live Storage URL, credentials or isolated dataset were provided. Loopback tests are explicitly not substituted for MG-07. |
+
+## Commands and result
+
+```text
+dotnet restore CopiumCore.slnx                         PASS
+dotnet build CopiumCore.slnx -c Release --no-restore  PASS (0 errors, 0 warnings)
+dotnet test CopiumCore.slnx -c Release --no-build      PASS
+```
+
+Latest complete test counts:
+
+- Domain: 11
+- AgentRuntime: 26
+- Infrastructure: 25
+- TestGraphApi: 4
+- API: 16
+- Total: **82 passed**
+
+The first concurrent solution test invocation had one transient API test-host timeout in `DemoRunIsIdempotentAndSerializesSession`; rerunning `dotnet test` for `CopiumCore.Api.Tests` immediately afterwards passed 16/16.
+
+## Interpretation
+
+This report proves the autonomous contract and fixture profile only. It does not claim live Storage compatibility, live OTLP export, or delivery to an external event bus. MG-05 and MG-06 remain partial and block a claim of complete E4. To close MG-07, provide an accessible Storage endpoint, authentication method, isolated dataset and safe test credentials.
