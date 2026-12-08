@@ -355,7 +355,13 @@ public static class ApiApp
                 if (current is null)
                     reasons.Add(new(source.ObjectId, source.Version, null, "SOURCE_NOT_FOUND"));
                 else if (!string.Equals(current.Version, source.Version, StringComparison.Ordinal))
-                    reasons.Add(new(source.ObjectId, source.Version, current.Version, "SOURCE_VERSION_CHANGED"));
+                {
+                    var isTargetField = source.ObjectId == proposal.TargetObjectId && source.Field == proposal.Field &&
+                        current.Attributes.TryGetProperty(proposal.Field, out var currentValue) && currentValue.ValueKind == proposal.Before.ValueKind &&
+                        currentValue.GetRawText() == proposal.Before.GetRawText();
+                    if (!isTargetField)
+                        reasons.Add(new(source.ObjectId, source.Version, current.Version, "SOURCE_VERSION_CHANGED"));
+                }
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {

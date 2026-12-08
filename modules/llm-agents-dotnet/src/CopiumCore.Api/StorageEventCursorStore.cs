@@ -4,6 +4,8 @@ namespace CopiumCore.Api;
 
 public sealed class StorageEventCursorStore(IConfiguration configuration)
 {
+    static StorageEventCursorStore() => SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
+
     private readonly string connectionString = new SqliteConnectionStringBuilder
     {
         DataSource = configuration["CopiumCore:SqlitePath"] ?? "copiumcore-e2.db",

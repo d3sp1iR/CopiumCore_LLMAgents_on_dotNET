@@ -14,6 +14,43 @@ namespace CopiumCore.Api.Tests;
 public sealed class ApiTests
 {
     [Fact]
+    public async Task DecisionResponseLossIsReconciledFromRemoteCommitEvent()
+    {
+        var database = Path.Combine(Path.GetTempPath(), $"copiumcore-{Guid.NewGuid():N}.db");
+        var handler = new StorageHandler { ProposalLifecycle = true, LoseDecisionResponse = true };
+        try
+        {
+            await using var app = ApiApp.Build(["--CopiumCore:Demo=true", "--CopiumCore:UseSqlite=true", "--Metagraph:BaseUrl=http://storage.test", $"--CopiumCore:SqlitePath={database}"], services =>
+            {
+                services.AddSingleton<MetagraphStorageClient>(_ => new MetagraphStorageClient(new HttpClient(handler) { BaseAddress = new Uri("http://storage.test") }));
+                services.AddSingleton<IAgentExecutor, ImmediateExecutor>();
+            });
+            app.Urls.Add("http://127.0.0.1:0"); await app.StartAsync();
+            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var client = new HttpClient { BaseAddress = new Uri(address) };
+            var agent = await (await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true })).Content.ReadFromJsonAsync<JsonElement>();
+            var session = await (await client.PostAsJsonAsync("/api/llm/v1/sessions", new { agentId = agent.GetProperty("id").GetString() })).Content.ReadFromJsonAsync<JsonElement>();
+            client.DefaultRequestHeaders.Add("Idempotency-Key", "loss-run");
+            var accepted = await (await client.PostAsJsonAsync("/api/llm/v1/runs", new RunCreate(agent.GetProperty("id").GetString()!, session.GetProperty("sessionId").GetString()!, "task", "input"))).Content.ReadFromJsonAsync<JsonElement>();
+            var runId = accepted.GetProperty("runId").GetString()!;
+            JsonElement run = default;
+            for (var i = 0; i < 100; i++) { run = await client.GetFromJsonAsync<JsonElement>($"/api/llm/v1/runs/{runId}"); if (run.GetProperty("status").GetString() == "succeeded") break; await Task.Delay(20); }
+            var approve = new HttpRequestMessage(HttpMethod.Post, "/api/llm/v1/proposals/proposal-sqlite/approve");
+            approve.Headers.TryAddWithoutValidation("If-Match", "1"); approve.Headers.Add("Idempotency-Key", "loss-decision"); approve.Headers.Add("X-User-Id", "reviewer-1"); approve.Headers.Add("X-Role", "reviewer");
+            Assert.Equal(HttpStatusCode.Conflict, (await client.SendAsync(approve)).StatusCode);
+            var reconciling = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/proposal-sqlite");
+            Assert.Equal("reconciling", reconciling.GetProperty("status").GetString());
+            handler.LoseDecisionResponse = false;
+            var reconcile = await client.PostAsync("/api/llm/v1/proposals/proposal-sqlite/reconcile", null);
+            Assert.Equal(HttpStatusCode.OK, reconcile.StatusCode);
+            var final = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/proposal-sqlite");
+            Assert.Equal("approved", final.GetProperty("status").GetString());
+            Assert.Equal(43, final.GetProperty("committedRevision").GetInt64());
+        }
+        finally { if (File.Exists(database)) File.Delete(database); }
+    }
+
+    [Fact]
     public async Task StorageProposalLifecyclePersistsRemoteIdAndCommittedRevision()
     {
         var database = Path.Combine(Path.GetTempPath(), $"copiumcore-{Guid.NewGuid():N}.db");
@@ -517,6 +554,7 @@ public sealed class ApiTests
     {
         public string? LastPath { get; private set; }
         public bool ProposalLifecycle { get; set; }
+        public bool LoseDecisionResponse { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -525,7 +563,8 @@ public sealed class ApiTests
             {
                 "/api/v1/revisions/head" => "{\"revision\":42,\"committedAtUtc\":\"2026-12-08T00:00:00Z\"}",
                 "/api/v1/proposals" when ProposalLifecycle => "{\"proposalId\":\"remote-1\",\"status\":\"Pending\",\"baseRevision\":42,\"operations\":[]}",
-                "/api/v1/proposals/remote-1/decision" when ProposalLifecycle => "{\"proposalId\":\"remote-1\",\"status\":\"Approved\",\"baseRevision\":42,\"committedRevision\":43,\"operations\":[]}",
+                "/api/v1/proposals/remote-1/decision" when ProposalLifecycle => LoseDecisionResponse ? throw new HttpRequestException("simulated response loss") : "{\"proposalId\":\"remote-1\",\"status\":\"Approved\",\"baseRevision\":42,\"committedRevision\":43,\"operations\":[]}",
+                "/api/v1/events/stream" when ProposalLifecycle => "[{\"eventId\":\"event-43\",\"revision\":43,\"eventType\":\"ProposalCommitted\",\"subjectId\":\"remote-1\",\"timestampUtc\":\"2026-12-08T00:00:00Z\"}]",
                 "/api/v1/query/structured" => "{\"revision\":1,\"totalCount\":0,\"elements\":[]}",
                 "/api/v1/memory/items" => "{\"id\":\"mem-1\",\"keyId\":\"key-1\",\"scope\":{\"agentId\":\"agent-1\"},\"memoryKind\":\"fact\",\"content\":\"hello\",\"tags\":[],\"revision\":1,\"createdAtUtc\":\"2026-01-01T00:00:00Z\"}",
                 "/api/v1/memory/search" => "[]",
