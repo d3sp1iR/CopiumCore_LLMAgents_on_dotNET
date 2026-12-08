@@ -145,7 +145,7 @@ public static class ApiApp
             {
                 if (runStore is not null) await runStore.SaveRunAsync(entry!, context.RequestAborted);
                 var runCancellation = store.RegisterCancellation(entry!.Id, lifetime.ApplicationStopping);
-                _ = Task.Run(() => store.ExecuteAsync(entry!, executor, runCancellation, reviewStore, runStore));
+                _ = Task.Run(() => store.ExecuteAsync(entry!, executor, runCancellation, reviewStore, runStore, services.GetService<MetagraphStorageClient>()));
             }
             return Results.Accepted($"/api/llm/v1/runs/{entry!.Id}", new { runId = entry.Id, status = "queued", sessionId = request.SessionId, taskId = request.TaskId });
         });
@@ -242,6 +242,22 @@ public static class ApiApp
             {
                 var reasons = await StalenessReasonsAsync(proposal, graphReader, context.RequestAborted);
                 if (reasons.Count != 0) return Problem(context, 409, "PROVENANCE_CONFLICT");
+            }
+            var storage = services.GetService<MetagraphStorageClient>();
+            if (storage is not null && !string.IsNullOrWhiteSpace(proposal.RemoteProposalId))
+            {
+                try
+                {
+                    var remote = await storage.DecideProposalAsync(proposal.RemoteProposalId, new(true, reviewer), context.RequestAborted);
+                    if (!await reviewStore.SaveRemoteDecisionAsync(id, version, remote.Status, remote.CommittedRevision, context.RequestAborted))
+                        return Problem(context, 409, "PROPOSAL_CONFLICT");
+                    return Results.Ok(remote);
+                }
+                catch (HttpRequestException exception)
+                {
+                    await reviewStore.MarkReconcilingAsync(id, $"decision-{id}", exception.Message, CancellationToken.None);
+                    return Problem(context, 409, "RECONCILING_REQUIRED");
+                }
             }
             var writer = services.GetService<IChangeWriter>();
             if (writer is null)

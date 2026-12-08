@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Text.Json;
+using CopiumCore.Infrastructure.Metagraph;
 
 namespace CopiumCore.Api;
 
@@ -134,7 +136,7 @@ public sealed class DemoStore(ILogger<DemoStore> logger)
     private static bool ValidSource(SourceRef? source) => source is not null &&
         !string.IsNullOrWhiteSpace(source.ObjectId) && !string.IsNullOrWhiteSpace(source.Version);
 
-    public async Task ExecuteAsync(RunEntry run, IAgentExecutor executor, CancellationToken cancellationToken, IReviewStore? reviewStore = null, IRunStore? runStore = null)
+    public async Task ExecuteAsync(RunEntry run, IAgentExecutor executor, CancellationToken cancellationToken, IReviewStore? reviewStore = null, IRunStore? runStore = null, MetagraphStorageClient? storage = null)
     {
         using var activity = CopiumCoreTelemetry.Source.StartActivity("CopiumCore.run", ActivityKind.Internal);
         activity?.SetTag("run.id", run.Id);
@@ -168,7 +170,28 @@ public sealed class DemoStore(ILogger<DemoStore> logger)
                 run.Result = new RunResult(result.Outcome, result.Summary, result.Evidence.ToArray(), prepared.Select(p => p.Id).ToArray());
             }
             if (reviewStore is not null)
-                foreach (var proposal in prepared) await reviewStore.SaveAsync(proposal, cancellationToken);
+            {
+                foreach (var proposal in prepared)
+                {
+                    await reviewStore.SaveAsync(proposal, cancellationToken);
+                    if (storage is not null)
+                    {
+                        var head = await storage.GetHeadRevisionAsync(cancellationToken);
+                        using var payload = JsonDocument.Parse($"{{\"setAttributes\":{{\"{proposal.Field}\":{{\"dataType\":\"string\",\"value\":{JsonSerializer.Serialize(proposal.After.GetString())}}}}}}}");
+                        try
+                        {
+                            var remote = await storage.CreateProposalAsync(new("copiumcore", head.Revision, proposal.Reason, [new("UpdateElement", proposal.TargetObjectId, payload.RootElement)], run.Request.SessionId), cancellationToken);
+                            if (!await reviewStore.AttachRemoteAsync(proposal.Id, remote.ProposalId, head.Revision, remote.Status, cancellationToken))
+                                throw new InvalidOperationException("Unable to attach remote proposal.");
+                        }
+                        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+                        {
+                            await reviewStore.MarkReconcilingAsync(proposal.Id, $"create-{proposal.Id}", exception.GetType().Name, CancellationToken.None);
+                            throw;
+                        }
+                    }
+                }
+            }
             lock (gate) run.Status = "succeeded";
             if (runStore is not null) await runStore.SaveRunAsync(run, cancellationToken);
         }

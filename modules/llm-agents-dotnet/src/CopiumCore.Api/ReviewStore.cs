@@ -12,6 +12,9 @@ public interface IReviewStore
     Task InitializeAsync(CancellationToken cancellationToken = default);
     Task SaveAsync(ProposalView proposal, CancellationToken cancellationToken = default);
     Task<ProposalView?> GetAsync(string id, CancellationToken cancellationToken = default);
+    Task<bool> AttachRemoteAsync(string id, string remoteProposalId, ulong snapshotRevision, string remoteStatus, CancellationToken cancellationToken = default);
+    Task<bool> MarkReconcilingAsync(string id, string operation, string reason, CancellationToken cancellationToken = default);
+    Task<bool> SaveRemoteDecisionAsync(string id, int expectedVersion, string remoteStatus, ulong? committedRevision, CancellationToken cancellationToken = default);
     Task<ReviewDecision?> DecideAsync(string id, string decision, string? reason, int expectedVersion, string idempotencyKey, string? operationIdOverride = null, CancellationToken cancellationToken = default);
     Task<ReviewDecision?> BeginApplyAsync(string id, int expectedVersion, string idempotencyKey, string operationId, CancellationToken cancellationToken = default);
     Task<ReviewDecision?> CompleteApplyAsync(string id, int applyingVersion, string idempotencyKey, string operationId, CancellationToken cancellationToken = default);
@@ -43,7 +46,9 @@ public sealed class SqliteReviewStore(IConfiguration configuration, ILogger<Sqli
               id TEXT PRIMARY KEY, run_id TEXT NOT NULL, status TEXT NOT NULL,
               target_object_id TEXT NOT NULL, field TEXT NOT NULL, before_json TEXT NOT NULL,
               after_json TEXT NOT NULL, reason TEXT NOT NULL, evidence_json TEXT NOT NULL,
-              version INTEGER NOT NULL DEFAULT 1, decision_reason TEXT, operation_id TEXT);
+              version INTEGER NOT NULL DEFAULT 1, decision_reason TEXT, operation_id TEXT,
+              remote_proposal_id TEXT, snapshot_revision INTEGER, committed_revision INTEGER,
+              remote_status TEXT, reconciling_reason TEXT);
             CREATE TABLE IF NOT EXISTS outbox (
               event_id TEXT PRIMARY KEY, type TEXT NOT NULL, aggregate_id TEXT NOT NULL,
               payload TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
@@ -59,6 +64,14 @@ public sealed class SqliteReviewStore(IConfiguration configuration, ILogger<Sqli
               proposal_id TEXT NOT NULL, field TEXT, PRIMARY KEY(source_id, source_version, proposal_id, field));
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
+        foreach (var column in new[] { ("remote_proposal_id", "TEXT"), ("snapshot_revision", "INTEGER"), ("committed_revision", "INTEGER"), ("remote_status", "TEXT"), ("reconciling_reason", "TEXT") })
+        {
+            var check = connection.CreateCommand(); check.CommandText = "SELECT 1 FROM pragma_table_info('proposals') WHERE name=$name"; check.Parameters.AddWithValue("$name", column.Item1);
+            if (await check.ExecuteScalarAsync(cancellationToken) is null)
+            {
+                var alter = connection.CreateCommand(); alter.CommandText = $"ALTER TABLE proposals ADD COLUMN {column.Item1} {column.Item2}"; await alter.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
     }
 
     public async Task SaveAsync(ProposalView proposal, CancellationToken cancellationToken = default)
@@ -108,11 +121,36 @@ public sealed class SqliteReviewStore(IConfiguration configuration, ILogger<Sqli
         await InitializeAsync(cancellationToken);
         await using var connection = await OpenAsync(cancellationToken);
         var command = connection.CreateCommand();
-        command.CommandText = "SELECT id,run_id,status,target_object_id,field,before_json,after_json,reason,evidence_json,version FROM proposals WHERE id=$id";
+        command.CommandText = "SELECT id,run_id,status,target_object_id,field,before_json,after_json,reason,evidence_json,version,remote_proposal_id,snapshot_revision,committed_revision,remote_status FROM proposals WHERE id=$id";
         command.Parameters.AddWithValue("$id", id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
         return ReadProposal(reader);
+    }
+
+    public async Task<bool> AttachRemoteAsync(string id, string remoteProposalId, ulong snapshotRevision, string remoteStatus, CancellationToken cancellationToken = default)
+    {
+        await InitializeAsync(cancellationToken); await using var connection = await OpenAsync(cancellationToken);
+        var command = connection.CreateCommand(); command.CommandText = "UPDATE proposals SET remote_proposal_id=$remote,snapshot_revision=$snapshot,remote_status=$status WHERE id=$id AND status='pendingReview'";
+        command.Parameters.AddWithValue("$remote", remoteProposalId); command.Parameters.AddWithValue("$snapshot", (long)snapshotRevision); command.Parameters.AddWithValue("$status", remoteStatus); command.Parameters.AddWithValue("$id", id);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    public async Task<bool> MarkReconcilingAsync(string id, string operation, string reason, CancellationToken cancellationToken = default)
+    {
+        await InitializeAsync(cancellationToken); await using var connection = await OpenAsync(cancellationToken);
+        var command = connection.CreateCommand(); command.CommandText = "UPDATE proposals SET status='reconciling',operation_id=$operation,reconciling_reason=$reason WHERE id=$id AND status IN ('pendingReview','applying')";
+        command.Parameters.AddWithValue("$operation", operation); command.Parameters.AddWithValue("$reason", reason); command.Parameters.AddWithValue("$id", id);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    public async Task<bool> SaveRemoteDecisionAsync(string id, int expectedVersion, string remoteStatus, ulong? committedRevision, CancellationToken cancellationToken = default)
+    {
+        await InitializeAsync(cancellationToken); await using var connection = await OpenAsync(cancellationToken);
+        var command = connection.CreateCommand(); command.CommandText = "UPDATE proposals SET status=$status,version=version+1,remote_status=$remote,committed_revision=$committed WHERE id=$id AND version=$version AND status='pendingReview'";
+        command.Parameters.AddWithValue("$status", remoteStatus.Equals("Approved", StringComparison.OrdinalIgnoreCase) ? "approved" : remoteStatus.Equals("Rejected", StringComparison.OrdinalIgnoreCase) ? "rejected" : "reconciling");
+        command.Parameters.AddWithValue("$remote", remoteStatus); command.Parameters.AddWithValue("$committed", (object?)committedRevision ?? DBNull.Value); command.Parameters.AddWithValue("$id", id); command.Parameters.AddWithValue("$version", expectedVersion);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
     public async Task<ReviewDecision?> BeginApplyAsync(string id, int expectedVersion, string idempotencyKey, string operationId, CancellationToken cancellationToken = default)
@@ -253,6 +291,6 @@ public sealed class SqliteReviewStore(IConfiguration configuration, ILogger<Sqli
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken token) { var connection = new SqliteConnection(connectionString); await connection.OpenAsync(token); return connection; }
-    private static ProposalView ReadProposal(SqliteDataReader reader) => new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), JsonDocument.Parse(reader.GetString(5)).RootElement.Clone(), JsonDocument.Parse(reader.GetString(6)).RootElement.Clone(), reader.GetString(7), JsonSerializer.Deserialize<SourceRef[]>(reader.GetString(8)) ?? [], reader.GetInt32(9));
+    private static ProposalView ReadProposal(SqliteDataReader reader) => new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), JsonDocument.Parse(reader.GetString(5)).RootElement.Clone(), JsonDocument.Parse(reader.GetString(6)).RootElement.Clone(), reader.GetString(7), JsonSerializer.Deserialize<SourceRef[]>(reader.GetString(8)) ?? [], reader.GetInt32(9), reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : (ulong)reader.GetInt64(11), reader.IsDBNull(12) ? null : (ulong)reader.GetInt64(12), reader.IsDBNull(13) ? null : reader.GetString(13));
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
