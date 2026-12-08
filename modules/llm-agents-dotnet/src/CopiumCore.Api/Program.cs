@@ -56,7 +56,13 @@ public static class ApiApp
                 builder.Services.AddSingleton<Microsoft.Extensions.AI.IChatClient>(_ => new OllamaSharp.OllamaApiClient(new Uri(ollamaUrl), model));
             }
             builder.Services.AddSingleton<CopiumCore.Application.Graph.IGraphReader>(_ => new CopiumCore.Infrastructure.Graph.DemoGraphReader(new HttpClient { BaseAddress = new Uri(graphUrl.TrimEnd('/') + "/") }));
-            builder.Services.AddSingleton<CopiumCore.AgentRuntime.AgentExecutor>();
+            builder.Services.AddSingleton<CopiumCore.AgentRuntime.AgentExecutor>(services =>
+            {
+                var chatClient = services.GetRequiredService<Microsoft.Extensions.AI.IChatClient>();
+                var graphReader = services.GetRequiredService<CopiumCore.Application.Graph.IGraphReader>();
+                return new CopiumCore.AgentRuntime.AgentExecutor(chatClient, graphReader,
+                    services.GetService<MetagraphStorageClient>());
+            });
             builder.Services.TryAddSingleton<IAgentExecutor, LocalAgentExecutor>();
         }
         else if (demo) builder.Services.TryAddSingleton<IAgentExecutor, DemoAgentExecutor>();

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace CopiumCore.Api;
 
 public sealed record DemoSession(string SessionId, string AgentId);
@@ -134,10 +136,17 @@ public sealed class DemoStore(ILogger<DemoStore> logger)
 
     public async Task ExecuteAsync(RunEntry run, IAgentExecutor executor, CancellationToken cancellationToken, IReviewStore? reviewStore = null, IRunStore? runStore = null)
     {
+        using var activity = CopiumCoreTelemetry.Source.StartActivity("CopiumCore.run", ActivityKind.Internal);
+        activity?.SetTag("run.id", run.Id);
+        activity?.SetTag("agent.id", run.Request.AgentId);
+        activity?.SetTag("session.id", run.Request.SessionId);
+        activity?.SetTag("task.id", run.Request.TaskId);
         try
         {
             lock (gate) run.Status = "running";
             if (runStore is not null) await runStore.SaveRunAsync(run, CancellationToken.None);
+            using var executionActivity = CopiumCoreTelemetry.Source.StartActivity("CopiumCore.agent.execute", ActivityKind.Internal);
+            executionActivity?.SetTag("run.id", run.Id);
             var result = await executor.ExecuteAsync(new(run.Id, "demo-user", run.Request.SessionId, run.Request.TaskId, run.Request.Input, run.Agent), cancellationToken);
             if (result is null || result.Evidence is null || result.Proposals is null || result.Summary is null ||
                 result.Outcome is not ("answered" or "insufficientEvidence" or "proposalCreated") ||

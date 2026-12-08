@@ -3,11 +3,13 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Diagnostics;
 
 namespace CopiumCore.Infrastructure.Metagraph;
 
 public sealed class MetagraphStorageClient
 {
+    private static readonly ActivitySource ActivitySource = new("CopiumCore.MetagraphStorage");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -122,6 +124,9 @@ public sealed class MetagraphStorageClient
 
     private async Task<T> SendAsync<T>(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        using var activity = ActivitySource.StartActivity("MetagraphStorage.http", ActivityKind.Client);
+        activity?.SetTag("http.request.method", request.Method.Method);
+        activity?.SetTag("url.path", request.RequestUri?.AbsolutePath);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (client.Timeout != Timeout.InfiniteTimeSpan) timeout.CancelAfter(client.Timeout);
         cancellationToken = timeout.Token;
