@@ -16,6 +16,8 @@ public static class ApiApp
         var demo = builder.Configuration.GetValue<bool>("CopiumCore:Demo");
         if (builder.Configuration.GetValue<bool>("CopiumCore:UseSqlite"))
             SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
+        if (builder.Configuration.GetValue<bool>("CopiumCore:UseSqlite"))
+            builder.Services.AddSingleton<IAgentRepository, SqliteAgentRepository>();
         builder.Services.AddSingleton<DemoStore>();
         if (builder.Configuration["Metagraph:BaseUrl"] is { Length: > 0 } storageUrl)
             builder.Services.AddMetagraphStorage(new Uri(storageUrl, UriKind.Absolute));

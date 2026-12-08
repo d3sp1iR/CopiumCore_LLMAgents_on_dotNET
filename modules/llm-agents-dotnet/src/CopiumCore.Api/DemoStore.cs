@@ -20,8 +20,9 @@ public sealed class RunEntry(string id, RunCreate request, AgentDefinition agent
         : null;
 }
 
-public sealed class DemoStore(ILogger<DemoStore> logger)
+public sealed class DemoStore
 {
+    private readonly ILogger<DemoStore> logger;
     private readonly object gate = new();
     private readonly Dictionary<string, AgentDefinition> agents = [];
     private readonly HashSet<string> archivedAgents = [];
@@ -30,12 +31,26 @@ public sealed class DemoStore(ILogger<DemoStore> logger)
     private readonly Dictionary<string, RunEntry> keys = [];
     private readonly Dictionary<string, CancellationTokenSource> cancellations = [];
     private readonly Dictionary<string, ProposalView> proposals = [];
+    private readonly IAgentRepository? agentRepository;
+
+    public DemoStore(ILogger<DemoStore> logger, IAgentRepository? agentRepository = null)
+    {
+        this.logger = logger;
+        this.agentRepository = agentRepository;
+        if (agentRepository is not null)
+            foreach (var stored in agentRepository.Load())
+            {
+                agents[stored.Definition.Id] = stored.Definition;
+                if (stored.Archived) archivedAgents.Add(stored.Definition.Id);
+            }
+    }
 
     public AgentDefinition AddAgent(AgentCreate request)
     {
         var agent = new AgentDefinition(Guid.NewGuid().ToString("N"), "1", request.Name, request.Purpose,
             request.ModelProfile, request.SystemInstruction, request.ToolAllowlist, request.MemoryPolicy.Clone(), request.AccessPolicy.Clone(), request.Enabled);
         lock (gate) agents.Add(agent.Id, agent);
+        agentRepository?.Save(agent, false);
         return agent;
     }
 
@@ -52,6 +67,7 @@ public sealed class DemoStore(ILogger<DemoStore> logger)
                 request.Purpose, request.ModelProfile, request.SystemInstruction, request.ToolAllowlist,
                 request.MemoryPolicy.Clone(), request.AccessPolicy.Clone(), request.Enabled);
             agents[id] = updated;
+            agentRepository?.Save(updated, false);
             return (updated, null);
         }
     }
@@ -65,6 +81,7 @@ public sealed class DemoStore(ILogger<DemoStore> logger)
             if (!string.Equals(current.Version, version, StringComparison.Ordinal)) { error = "VERSION_CONFLICT"; return false; }
             agents[id] = current with { Version = (int.Parse(current.Version) + 1).ToString(), Enabled = false };
             archivedAgents.Add(id);
+            agentRepository?.Save(agents[id], true);
             return true;
         }
     }
