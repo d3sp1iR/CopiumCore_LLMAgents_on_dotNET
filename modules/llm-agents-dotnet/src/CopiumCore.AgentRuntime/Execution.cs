@@ -8,7 +8,8 @@ using Microsoft.Extensions.AI;
 
 namespace CopiumCore.AgentRuntime;
 
-public sealed record ExecutionRequest(string Input, string UserId, string CorrelationId);
+public sealed record ExecutionRequest(string Input, string UserId, string CorrelationId,
+    string AgentId = "agent-runtime", string? SessionId = null, string? TaskId = null);
 public sealed record SourceRef(string ObjectId, string Version, string? Field = null);
 public sealed record PreparedProposal(string Id, string Operation, string ObjectId, string ExpectedVersion,
     string Field, JsonElement Before, string After, SourceRef[] Evidence);
@@ -22,7 +23,7 @@ public interface IAgentExecutor
     Task<ExecutionResult> ExecuteAsync(ExecutionRequest request, CancellationToken cancellationToken);
 }
 
-public sealed class AgentExecutor(IChatClient chatClient, IGraphReader graphReader, MetagraphStorageClient? storage = null) : IAgentExecutor
+public sealed class AgentExecutor(IChatClient chatClient, IGraphReader graphReader, MetagraphStorageClient? storage = null, ISnapshotGraphReader? snapshotReader = null) : IAgentExecutor
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -35,11 +36,14 @@ public sealed class AgentExecutor(IChatClient chatClient, IGraphReader graphRead
 
         var reads = new ConcurrentBag<GraphObject>();
         var context = new GraphReadContext(request.UserId, request.CorrelationId);
+        var snapshot = snapshotReader is null ? null : await snapshotReader.BeginSnapshotAsync(cancellationToken);
 
         [Description("Read a metagraph object by its exact ID. Returns its attributes and version, or null if not found.")]
         async Task<GraphObject?> GetObject([Description("Exact object ID")] string objectId, CancellationToken cancellationToken)
         {
-            var result = await graphReader.GetObjectAsync(objectId, context, cancellationToken);
+            var result = snapshot is null
+                ? await graphReader.GetObjectAsync(objectId, context, cancellationToken)
+                : await snapshotReader!.GetObjectAsync(objectId, snapshot, context, cancellationToken);
             if (result is not null)
             {
                 reads.Add(result);
@@ -88,6 +92,14 @@ public sealed class AgentExecutor(IChatClient chatClient, IGraphReader graphRead
             var response = await agent.RunAsync(prompt, session, cancellationToken: cancellationToken);
             if (TryValidate(response.Text, reads, out var result))
             {
+                if (result is not null && storage is not null && request.SessionId is not null && request.TaskId is not null)
+                {
+                    var memory = new MemoryPutRequest(
+                        new MemoryScopeDto(request.AgentId, request.UserId, request.SessionId, request.TaskId),
+                        "Episodic", result.Summary, $"{request.CorrelationId}:result", Tags: [result.Outcome],
+                        Source: $"run:{request.CorrelationId}", Author: request.UserId);
+                    await storage.PutMemoryItemAsync(memory, cancellationToken);
+                }
                 return result!;
             }
             prompt = "Your previous response was invalid. Return only a JSON object matching the requested schema, " +

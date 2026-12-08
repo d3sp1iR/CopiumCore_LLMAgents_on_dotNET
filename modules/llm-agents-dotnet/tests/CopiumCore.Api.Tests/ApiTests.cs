@@ -53,6 +53,7 @@ public sealed class ApiTests
     {
         await using var app = ApiApp.Build(["--CopiumCore:Demo=true", "--Metagraph:BaseUrl=http://127.0.0.1:5080"]);
         Assert.NotNull(app.Services.GetService<MetagraphStorageClient>());
+        Assert.NotNull(app.Services.GetService<ISnapshotGraphReader>());
         Assert.Null(app.Services.GetService<IChangeWriter>());
     }
 

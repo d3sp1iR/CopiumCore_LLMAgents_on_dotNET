@@ -20,7 +20,10 @@ public static class ApiApp
             builder.Services.AddSingleton<IAgentRepository, SqliteAgentRepository>();
         builder.Services.AddSingleton<DemoStore>();
         if (builder.Configuration["Metagraph:BaseUrl"] is { Length: > 0 } storageUrl)
+        {
             builder.Services.AddMetagraphStorage(new Uri(storageUrl, UriKind.Absolute));
+            builder.Services.AddSingleton<ISnapshotGraphReader, MetagraphSnapshotGraphReader>();
+        }
         if (builder.Configuration["Graph:Url"] is { Length: > 0 } configuredGraphUrl)
         {
             var graphBase = new Uri(configuredGraphUrl.TrimEnd('/') + "/");
@@ -63,7 +66,7 @@ public static class ApiApp
                 var chatClient = services.GetRequiredService<Microsoft.Extensions.AI.IChatClient>();
                 var graphReader = services.GetRequiredService<CopiumCore.Application.Graph.IGraphReader>();
                 return new CopiumCore.AgentRuntime.AgentExecutor(chatClient, graphReader,
-                    services.GetService<MetagraphStorageClient>());
+                    services.GetService<MetagraphStorageClient>(), services.GetService<ISnapshotGraphReader>());
             });
             builder.Services.TryAddSingleton<IAgentExecutor, LocalAgentExecutor>();
         }
