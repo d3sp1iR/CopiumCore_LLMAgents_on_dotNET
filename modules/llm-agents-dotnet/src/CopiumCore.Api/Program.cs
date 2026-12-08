@@ -31,6 +31,7 @@ public static class ApiApp
             SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
         if (builder.Configuration.GetValue<bool>("CopiumCore:UseSqlite"))
             builder.Services.AddSingleton<IAgentRepository, SqliteAgentRepository>();
+        builder.Services.AddSingleton<IIdentityContext, HeaderIdentityContext>();
         builder.Services.AddSingleton<DemoStore>();
         if (builder.Configuration["Metagraph:BaseUrl"] is { Length: > 0 } storageUrl)
         {
@@ -269,7 +270,9 @@ public static class ApiApp
         });
         api.MapPost("/proposals/{id}/approve", async (string id, HttpRequest request, HttpContext context, IServiceProvider services) =>
         {
-            if (!TryGetReviewer(context, out var reviewer)) return Problem(context, 403, "REVIEWER_REQUIRED");
+            var identity = services.GetRequiredService<IIdentityContext>().Get(context);
+            if (identity is null || !identity.Roles.Contains("reviewer")) return Problem(context, 403, "REVIEWER_REQUIRED");
+            var reviewer = identity.UserId;
             var reviewStore = services.GetService<IReviewStore>();
             if (reviewStore is null) return Problem(context, 503, "DEPENDENCY_UNAVAILABLE");
             if (!int.TryParse(request.Headers.IfMatch.ToString().Trim('"', 'W', '/'), out var version)) return Problem(context, 428, "PRECONDITION_REQUIRED");
@@ -332,7 +335,9 @@ public static class ApiApp
         });
         api.MapPost("/proposals/{id}/reject", async (string id, HttpRequest request, HttpContext context, IServiceProvider services) =>
         {
-            if (!TryGetReviewer(context, out var reviewer)) return Problem(context, 403, "REVIEWER_REQUIRED");
+            var identity = services.GetRequiredService<IIdentityContext>().Get(context);
+            if (identity is null || !identity.Roles.Contains("reviewer")) return Problem(context, 403, "REVIEWER_REQUIRED");
+            var reviewer = identity.UserId;
             var reviewStore = services.GetService<IReviewStore>();
             if (reviewStore is null) return Problem(context, 503, "DEPENDENCY_UNAVAILABLE");
             if (!int.TryParse(request.Headers.IfMatch.ToString().Trim('"', 'W', '/'), out var version)) return Problem(context, 428, "PRECONDITION_REQUIRED");
@@ -369,13 +374,6 @@ public static class ApiApp
             }
         }
         return reasons;
-    }
-
-    private static bool TryGetReviewer(HttpContext context, out string reviewer)
-    {
-        reviewer = context.Request.Headers["X-User-Id"].ToString();
-        var role = context.Request.Headers["X-Role"].ToString();
-        return !string.IsNullOrWhiteSpace(reviewer) && string.Equals(role, "reviewer", StringComparison.OrdinalIgnoreCase);
     }
 
     private static IResult Problem(HttpContext context, int status, string code) => Results.Problem(
