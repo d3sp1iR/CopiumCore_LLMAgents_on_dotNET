@@ -4,6 +4,8 @@ namespace CopiumCore.Api;
 
 public sealed record AgentCreate(string Name, string Purpose, string ModelProfile, string SystemInstruction,
     string[] ToolAllowlist, JsonElement MemoryPolicy, JsonElement AccessPolicy, bool Enabled);
+public sealed record AgentUpdate(string Name, string Purpose, string ModelProfile, string SystemInstruction,
+    string[] ToolAllowlist, JsonElement MemoryPolicy, JsonElement AccessPolicy, bool Enabled);
 public sealed record AgentDefinition(string Id, string Version, string Name, string Purpose, string ModelProfile,
     string SystemInstruction, string[] ToolAllowlist, JsonElement MemoryPolicy, JsonElement AccessPolicy, bool Enabled);
 public sealed record SessionCreate(string AgentId);

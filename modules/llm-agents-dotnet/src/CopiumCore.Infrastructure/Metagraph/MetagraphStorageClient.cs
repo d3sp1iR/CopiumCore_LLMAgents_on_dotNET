@@ -65,6 +65,55 @@ public sealed class MetagraphStorageClient
         { Content = JsonContent.Create(decision, options: JsonOptions) }, cancellationToken);
     }
 
+    public Task<StructuredQueryResponse> ExecuteStructuredQueryAsync(StructuredQueryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateQuery(request);
+        return SendAsync<StructuredQueryResponse>(PostJson("/api/v1/query/structured", request), cancellationToken);
+    }
+
+    public Task<MemoryItemDto> PutMemoryItemAsync(MemoryPutRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateMemoryScope(request.Scope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.MemoryKind);
+        ArgumentNullException.ThrowIfNull(request.Content);
+        return SendAsync<MemoryItemDto>(PostJson("/api/v1/memory/items", request), cancellationToken);
+    }
+
+    public Task<IReadOnlyList<MemoryItemDto>> SearchMemoryAsync(MemorySearchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateMemoryScope(request.Scope);
+        if (request.Limit < 1) throw new ArgumentOutOfRangeException(nameof(request), "Limit must be positive.");
+        return SendAsync<IReadOnlyList<MemoryItemDto>>(PostJson("/api/v1/memory/search", request), cancellationToken);
+    }
+
+    private static HttpRequestMessage PostJson<T>(string path, T value) =>
+        new(HttpMethod.Post, path) { Content = JsonContent.Create(value, options: JsonOptions) };
+
+    private static void ValidateQuery(StructuredQueryRequest request)
+    {
+        if (request.Skip < 0) throw new ArgumentOutOfRangeException(nameof(request), "Skip cannot be negative.");
+        if (request.Take < 1) throw new ArgumentOutOfRangeException(nameof(request), "Take must be positive.");
+        if (request.Filters is not null)
+            foreach (var filter in request.Filters)
+            {
+                ArgumentNullException.ThrowIfNull(filter);
+                ArgumentException.ThrowIfNullOrWhiteSpace(filter.Field);
+                ArgumentException.ThrowIfNullOrWhiteSpace(filter.Operator);
+            }
+    }
+
+    private static void ValidateMemoryScope(MemoryScopeDto scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(scope.AgentId);
+    }
+
     private static void ValidatePathSegment(string value, string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value, name);

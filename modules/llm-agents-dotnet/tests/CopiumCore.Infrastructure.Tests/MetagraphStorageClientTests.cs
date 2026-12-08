@@ -113,6 +113,46 @@ public sealed class MetagraphStorageClientTests
     }
 
     [Fact]
+    public async Task StructuredQueryAndMemoryPortsUseVerifiedRoutesAndTypedPayloads()
+    {
+        using var listener = StartListener(out var address);
+        using var http = new HttpClient { BaseAddress = address };
+        var client = new MetagraphStorageClient(http);
+        var server = Task.Run(async () =>
+        {
+            var query = await listener.GetContextAsync();
+            Assert.Equal("/api/v1/query/structured", query.Request.RawUrl);
+            using (var body = await JsonDocument.ParseAsync(query.Request.InputStream))
+            {
+                Assert.Equal(ulong.MaxValue, body.RootElement.GetProperty("revision").GetUInt64());
+                Assert.Equal("int64", body.RootElement.GetProperty("filters")[0].GetProperty("value").GetProperty("dataType").GetString());
+                Assert.Equal(ulong.MaxValue, body.RootElement.GetProperty("filters")[0].GetProperty("value").GetProperty("value").GetUInt64());
+            }
+            await Reply(query, 200, "{\"revision\":18446744073709551615,\"totalCount\":1,\"elements\":[],\"rows\":[]}");
+
+            var put = await listener.GetContextAsync();
+            Assert.Equal("/api/v1/memory/items", put.Request.RawUrl);
+            using (var body = await JsonDocument.ParseAsync(put.Request.InputStream))
+                Assert.Equal("string", body.RootElement.GetProperty("structuredFact").GetProperty("answer").GetProperty("dataType").GetString());
+            await Reply(put, 200, "{\"id\":\"m1\",\"keyId\":\"k1\",\"scope\":{\"agentId\":\"agent\"},\"memoryKind\":\"Semantic\",\"content\":\"hello\",\"revision\":18446744073709551615,\"createdAtUtc\":\"2026-01-01T00:00:00Z\"}");
+
+            var search = await listener.GetContextAsync();
+            Assert.Equal("/api/v1/memory/search", search.Request.RawUrl);
+            await Reply(search, 200, "[{\"id\":\"m1\",\"keyId\":\"k1\",\"scope\":{\"agentId\":\"agent\"},\"memoryKind\":\"Semantic\",\"content\":\"hello\",\"revision\":18446744073709551615,\"createdAtUtc\":\"2026-01-01T00:00:00Z\"}]");
+        });
+
+        var result = await client.ExecuteStructuredQueryAsync(new(Revision: ulong.MaxValue,
+            Filters: [new("score", "eq", new("int64", JsonDocument.Parse("18446744073709551615").RootElement))]));
+        Assert.Equal(ulong.MaxValue, result.Revision);
+        var item = await client.PutMemoryItemAsync(new(new("agent"), "Semantic", "hello",
+            StructuredFact: new() { ["answer"] = new("string", JsonDocument.Parse("\"yes\"").RootElement) }));
+        Assert.Equal(ulong.MaxValue, item.Revision);
+        var items = await client.SearchMemoryAsync(new(new("agent")));
+        Assert.Single(items);
+        await server;
+    }
+
+    [Fact]
     public void RejectsInvalidInputBeforeSending()
     {
         using var http = ClientReturning(HttpStatusCode.OK, "{}");

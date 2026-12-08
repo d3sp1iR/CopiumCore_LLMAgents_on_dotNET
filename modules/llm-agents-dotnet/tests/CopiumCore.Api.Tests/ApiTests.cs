@@ -22,6 +22,90 @@ public sealed class ApiTests
     }
 
     [Fact]
+    public async Task StorageEndpointsValidateAndDelegateToConfiguredClient()
+    {
+        var handler = new StorageHandler();
+        await using var app = ApiApp.Build(["--CopiumCore:Demo=true", "--Metagraph:BaseUrl=http://storage.test"], services =>
+            services.AddSingleton<MetagraphStorageClient>(_ => new MetagraphStorageClient(new HttpClient(handler) { BaseAddress = new Uri("http://storage.test") })));
+        app.Urls.Add("http://127.0.0.1:0");
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        using var client = new HttpClient { BaseAddress = new Uri(address) };
+
+        var query = await client.PostAsJsonAsync("/api/llm/v1/storage/query", new { take = 1 });
+        Assert.Equal(HttpStatusCode.OK, query.StatusCode);
+        Assert.Equal("/api/v1/query/structured", handler.LastPath);
+
+        var memory = await client.PostAsJsonAsync("/api/llm/v1/storage/memory", new { scope = new { agentId = "agent-1" }, memoryKind = "fact", content = "hello" });
+        Assert.Equal(HttpStatusCode.OK, memory.StatusCode);
+        Assert.Equal("/api/v1/memory/items", handler.LastPath);
+
+        var invalid = await client.PostAsJsonAsync("/api/llm/v1/storage/query", new { take = 0 });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+    }
+
+    [Fact]
+    public async Task StorageEndpointsReportUnavailableWithoutStorageConfiguration()
+    {
+        await using var app = ApiApp.Build(["--CopiumCore:Demo=true"]);
+        app.Urls.Add("http://127.0.0.1:0");
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        using var client = new HttpClient { BaseAddress = new Uri(address) };
+        var response = await client.PostAsJsonAsync("/api/llm/v1/storage/query", new { take = 1 });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("DEPENDENCY_UNAVAILABLE", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task AgentCrudUsesOptimisticVersioningAndArchivesOnDelete()
+    {
+        await using var app = ApiApp.Build(["--CopiumCore:Demo=true"]);
+        app.Urls.Add("http://127.0.0.1:0");
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        using var client = new HttpClient { BaseAddress = new Uri(address) };
+        var create = await client.PostAsJsonAsync("/api/llm/v1/agents", new
+        {
+            name = "crud-agent", purpose = "test", modelProfile = "demo", systemInstruction = "test",
+            toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true
+        });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var created = await create.Content.ReadFromJsonAsync<JsonElement>();
+        var id = created.GetProperty("id").GetString()!;
+        Assert.Equal("1", created.GetProperty("version").GetString());
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/llm/v1/agents/{id}")).StatusCode);
+        var listed = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/agents");
+        Assert.Contains(id, listed.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("id").GetString()));
+
+        using var update = new HttpRequestMessage(HttpMethod.Put, $"/api/llm/v1/agents/{id}")
+        {
+            Content = JsonContent.Create(new
+            {
+                name = "updated-agent", purpose = "updated", modelProfile = "demo", systemInstruction = "updated",
+                toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true
+            })
+        };
+        update.Headers.TryAddWithoutValidation("If-Match", "1");
+        var updatedResponse = await client.SendAsync(update);
+        Assert.Equal(HttpStatusCode.OK, updatedResponse.StatusCode);
+        var updated = await updatedResponse.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("2", updated.GetProperty("version").GetString());
+        Assert.Equal("updated-agent", updated.GetProperty("name").GetString());
+
+        using var staleDelete = new HttpRequestMessage(HttpMethod.Delete, $"/api/llm/v1/agents/{id}");
+        staleDelete.Headers.TryAddWithoutValidation("If-Match", "1");
+        Assert.Equal(HttpStatusCode.Conflict, (await client.SendAsync(staleDelete)).StatusCode);
+        using var delete = new HttpRequestMessage(HttpMethod.Delete, $"/api/llm/v1/agents/{id}");
+        delete.Headers.TryAddWithoutValidation("If-Match", "2");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(delete)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/llm/v1/agents/{id}")).StatusCode);
+        var afterArchive = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/agents");
+        Assert.DoesNotContain(id, afterArchive.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("id").GetString()));
+    }
+
+    [Fact]
     public async Task DemoRunIsIdempotentAndSerializesSession()
     {
         var executor = new BlockingExecutor();
@@ -383,6 +467,24 @@ public sealed class ApiTests
         using var client = new HttpClient { BaseAddress = new Uri(address) };
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/api/llm/v1/agents")).StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/ready")).StatusCode);
+    }
+
+    private sealed class StorageHandler : HttpMessageHandler
+    {
+        public string? LastPath { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            LastPath = request.RequestUri!.AbsolutePath;
+            var json = LastPath switch
+            {
+                "/api/v1/query/structured" => "{\"revision\":1,\"totalCount\":0,\"elements\":[]}",
+                "/api/v1/memory/items" => "{\"id\":\"mem-1\",\"keyId\":\"key-1\",\"scope\":{\"agentId\":\"agent-1\"},\"memoryKind\":\"fact\",\"content\":\"hello\",\"tags\":[],\"revision\":1,\"createdAtUtc\":\"2026-01-01T00:00:00Z\"}",
+                "/api/v1/memory/search" => "[]",
+                _ => "{}"
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") });
+        }
     }
 
     private sealed class GraphProposalExecutor : IAgentExecutor

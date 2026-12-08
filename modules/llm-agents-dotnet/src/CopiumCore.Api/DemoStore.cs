@@ -20,6 +20,7 @@ public sealed class DemoStore(ILogger<DemoStore> logger)
 {
     private readonly object gate = new();
     private readonly Dictionary<string, AgentDefinition> agents = [];
+    private readonly HashSet<string> archivedAgents = [];
     private readonly Dictionary<string, DemoSession> sessions = [];
     private readonly Dictionary<string, RunEntry> runs = [];
     private readonly Dictionary<string, RunEntry> keys = [];
@@ -34,8 +35,35 @@ public sealed class DemoStore(ILogger<DemoStore> logger)
         return agent;
     }
 
-    public AgentDefinition[] GetAgents() { lock (gate) return agents.Values.ToArray(); }
-    public AgentDefinition? GetAgent(string id) { lock (gate) return agents.GetValueOrDefault(id); }
+    public AgentDefinition[] GetAgents() { lock (gate) return agents.Values.Where(agent => !archivedAgents.Contains(agent.Id)).ToArray(); }
+    public AgentDefinition? GetAgent(string id) { lock (gate) return archivedAgents.Contains(id) ? null : agents.GetValueOrDefault(id); }
+
+    public (AgentDefinition? Agent, string? Error) UpdateAgent(string id, string version, AgentUpdate request)
+    {
+        lock (gate)
+        {
+            if (!agents.TryGetValue(id, out var current) || archivedAgents.Contains(id)) return (null, "NOT_FOUND");
+            if (!string.Equals(current.Version, version, StringComparison.Ordinal)) return (null, "VERSION_CONFLICT");
+            var updated = new AgentDefinition(current.Id, (int.Parse(current.Version) + 1).ToString(), request.Name,
+                request.Purpose, request.ModelProfile, request.SystemInstruction, request.ToolAllowlist,
+                request.MemoryPolicy.Clone(), request.AccessPolicy.Clone(), request.Enabled);
+            agents[id] = updated;
+            return (updated, null);
+        }
+    }
+
+    public bool ArchiveAgent(string id, string version, out string error)
+    {
+        lock (gate)
+        {
+            error = "";
+            if (!agents.TryGetValue(id, out var current) || archivedAgents.Contains(id)) { error = "NOT_FOUND"; return false; }
+            if (!string.Equals(current.Version, version, StringComparison.Ordinal)) { error = "VERSION_CONFLICT"; return false; }
+            agents[id] = current with { Version = (int.Parse(current.Version) + 1).ToString(), Enabled = false };
+            archivedAgents.Add(id);
+            return true;
+        }
+    }
 
     public DemoSession? AddSession(string agentId)
     {

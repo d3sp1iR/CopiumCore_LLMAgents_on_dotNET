@@ -93,6 +93,28 @@ public static class ApiApp
             var agent = store.GetAgent(id);
             return agent is null ? Problem(context, 404, "NOT_FOUND") : Results.Ok(agent);
         });
+        api.MapPut("/agents/{id}", (string id, AgentUpdate request, HttpRequest httpRequest, DemoStore store, HttpContext context) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Purpose) ||
+                string.IsNullOrWhiteSpace(request.ModelProfile) || string.IsNullOrWhiteSpace(request.SystemInstruction) ||
+                request.ToolAllowlist is null || request.ToolAllowlist.Any(string.IsNullOrWhiteSpace) ||
+                request.MemoryPolicy.ValueKind != System.Text.Json.JsonValueKind.Object || request.AccessPolicy.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return Problem(context, 422, "VALIDATION_ERROR");
+            if (!int.TryParse(httpRequest.Headers.IfMatch.ToString().Trim().Trim('"', 'W', '/'), out var version))
+                return Problem(context, 428, "PRECONDITION_REQUIRED");
+            var (agent, error) = store.UpdateAgent(id, version.ToString(), request);
+            if (error == "NOT_FOUND") return Problem(context, 404, error);
+            if (error == "VERSION_CONFLICT") return Problem(context, 409, error);
+            return Results.Ok(agent);
+        });
+        api.MapDelete("/agents/{id}", (string id, HttpRequest httpRequest, DemoStore store, HttpContext context) =>
+        {
+            if (!int.TryParse(httpRequest.Headers.IfMatch.ToString().Trim().Trim('"', 'W', '/'), out var version))
+                return Problem(context, 428, "PRECONDITION_REQUIRED");
+            if (!store.ArchiveAgent(id, version.ToString(), out var error))
+                return Problem(context, error == "NOT_FOUND" ? 404 : 409, error);
+            return Results.NoContent();
+        });
         api.MapPost("/sessions", async (SessionCreate request, DemoStore store, HttpContext context, IServiceProvider services) =>
         {
             if (string.IsNullOrWhiteSpace(request.AgentId)) return Problem(context, 422, "VALIDATION_ERROR");
@@ -133,6 +155,42 @@ public static class ApiApp
         {
             if (!store.Cancel(id)) return Problem(context, 409, "RUN_NOT_CANCELLABLE");
             return Results.Accepted($"/api/llm/v1/runs/{id}", new { runId = id, status = "cancellationRequested" });
+        });
+        api.MapPost("/storage/query", async (StructuredQueryRequest? request, HttpContext context, IServiceProvider services) =>
+        {
+            var storage = services.GetService<MetagraphStorageClient>();
+            if (storage is null) return Problem(context, 503, "DEPENDENCY_UNAVAILABLE");
+            if (request is null) return Problem(context, 422, "VALIDATION_ERROR");
+            try
+            {
+                return Results.Ok(await storage.ExecuteStructuredQueryAsync(request, context.RequestAborted));
+            }
+            catch (ArgumentException) { return Problem(context, 422, "VALIDATION_ERROR"); }
+            catch (HttpRequestException) { return Problem(context, 503, "DEPENDENCY_UNAVAILABLE"); }
+        });
+        api.MapPost("/storage/memory", async (MemoryPutRequest? request, HttpContext context, IServiceProvider services) =>
+        {
+            var storage = services.GetService<MetagraphStorageClient>();
+            if (storage is null) return Problem(context, 503, "DEPENDENCY_UNAVAILABLE");
+            if (request is null) return Problem(context, 422, "VALIDATION_ERROR");
+            try
+            {
+                return Results.Ok(await storage.PutMemoryItemAsync(request, context.RequestAborted));
+            }
+            catch (ArgumentException) { return Problem(context, 422, "VALIDATION_ERROR"); }
+            catch (HttpRequestException) { return Problem(context, 503, "DEPENDENCY_UNAVAILABLE"); }
+        });
+        api.MapPost("/storage/memory/search", async (MemorySearchRequest? request, HttpContext context, IServiceProvider services) =>
+        {
+            var storage = services.GetService<MetagraphStorageClient>();
+            if (storage is null) return Problem(context, 503, "DEPENDENCY_UNAVAILABLE");
+            if (request is null) return Problem(context, 422, "VALIDATION_ERROR");
+            try
+            {
+                return Results.Ok(await storage.SearchMemoryAsync(request, context.RequestAborted));
+            }
+            catch (ArgumentException) { return Problem(context, 422, "VALIDATION_ERROR"); }
+            catch (HttpRequestException) { return Problem(context, 503, "DEPENDENCY_UNAVAILABLE"); }
         });
         api.MapGet("/proposals/by-source/{sourceId}", async (string sourceId, HttpContext context, IServiceProvider services) =>
         {
