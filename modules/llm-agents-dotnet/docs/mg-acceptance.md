@@ -1,6 +1,6 @@
 # Metagraph Storage acceptance evidence
 
-Дата прогона: 2026-12-10. Профиль: автономный локальный Storage-compatible fixture + loopback tests, не внешний live Storage. Пользователь подтвердил, что внешние провайдеры/API не являются требованием; автономный fixture является целевым Storage профилем для локального E4.
+Дата прогона: 2026-12-10. Профиль: автономный локальный Storage-compatible fixture + loopback tests, не внешний live Storage. Пользователь подтвердил, что внешние провайдеры/API не являются требованием; автономный fixture является целевым Storage профилем для локального E4. Полный runnable rehearsal: `tools/local_e4_rehearsal.sh`.
 
 ## Среда
 
@@ -41,6 +41,7 @@ Latest complete test counts:
 - API: 18
 - StorageFixture: included in build and exercised by Infrastructure HTTP acceptance test
 - Total: **90 passed**
+- Local Console → API → deterministic fixture agent → Storage proposal → reviewer approve → event → old/new revision rehearsal: **passed**.
 
 The first concurrent solution test invocation had one transient API test-host timeout in `DemoRunIsIdempotentAndSerializesSession`; the latest complete rerun passed API 18/18 and the full solution passed 89/89.
 

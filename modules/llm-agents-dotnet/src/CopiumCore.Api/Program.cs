@@ -93,6 +93,8 @@ public static class ApiApp
             });
             builder.Services.TryAddSingleton<IAgentExecutor, LocalAgentExecutor>();
         }
+        else if (demo && builder.Configuration.GetValue<bool>("CopiumCore:UseLocalFixtureAgent"))
+            builder.Services.TryAddSingleton<IAgentExecutor, LocalFixtureAgentExecutor>();
         else if (demo) builder.Services.TryAddSingleton<IAgentExecutor, DemoAgentExecutor>();
         configureServices?.Invoke(builder.Services);
         var app = builder.Build();

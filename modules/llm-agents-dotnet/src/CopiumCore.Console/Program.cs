@@ -123,6 +123,8 @@ internal static class ConsoleApp
             var card = await SendAsync(client, HttpMethod.Get, $"api/llm/v1/proposals/{Uri.EscapeDataString(id)}", null, HttpStatusCode.OK, null, token);
             System.Console.WriteLine($"  {id}: {RequiredString(card, "status")}");
             System.Console.WriteLine($"    {RequiredString(card, "targetObjectId")}.{RequiredString(card, "field")}: {card.GetProperty("before")} → {card.GetProperty("after")}");
+            if (card.TryGetProperty("remoteProposalId", out var remote) && remote.ValueKind == JsonValueKind.String)
+                System.Console.WriteLine($"    Storage proposal: {remote.GetString()}");
             System.Console.WriteLine($"    Основание: {RequiredString(card, "reason")}");
         }
         if (proposals.GetArrayLength() == 0) System.Console.WriteLine("  нет");
