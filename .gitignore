@@ -38,6 +38,10 @@ coverage/
 # Docker local state
 .docker/
 
+# Private defense materials
+/case_champ.md
+/defense/
+
 # OS files
 .DS_Store
 Thumbs.db
