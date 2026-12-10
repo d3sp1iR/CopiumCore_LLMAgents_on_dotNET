@@ -31,7 +31,8 @@ public static class ApiApp
             SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
         if (builder.Configuration.GetValue<bool>("CopiumCore:UseSqlite"))
             builder.Services.AddSingleton<IAgentRepository, SqliteAgentRepository>();
-        builder.Services.AddSingleton<IIdentityContext, HeaderIdentityContext>();
+        if (demo)
+            builder.Services.TryAddSingleton<IIdentityContext, HeaderIdentityContext>();
         builder.Services.AddSingleton<DemoStore>();
         if (builder.Configuration["Metagraph:BaseUrl"] is { Length: > 0 } storageUrl)
         {

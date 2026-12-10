@@ -2,6 +2,24 @@
 
 Начальный каркас модуля платформы метаграфов. Целевой сценарий и требования описаны в `CopiumCore_TZ.md`; реализация пока находится на этапе E0.
 
+## Локальный Metagraph Storage fixture
+
+Внешний Storage API для локальной разработки не требуется. Поднимите совместимый синтетический fixture:
+
+```bash
+dotnet run --project modules/llm-agents-dotnet/src/CopiumCore.StorageFixture -- --urls http://127.0.0.1:5080
+```
+
+В отдельном терминале запустите CopiumCore с Storage client:
+
+```bash
+Metagraph__BaseUrl=http://127.0.0.1:5080 \
+CopiumCore__Demo=true CopiumCore__UseSqlite=true \
+dotnet run --project modules/llm-agents-dotnet/src/CopiumCore.Api -- --urls http://127.0.0.1:5000
+```
+
+Fixture содержит синтетические `Atom#101` и `Atom#202`, хранит снимки ревизий, memory items, pending proposals, атомарные локальные decisions и event polling. Данные in-memory; сервис не требует credentials, не является настоящим Storage и не предназначен для production/live MG-07. Сверка на текущем локальном прогоне: `GET http://127.0.0.1:5080/health` вернул `Healthy`, `GET /api/v1/revisions/head` вернул revision `42`.
+
 ## Требования
 
 - .NET SDK 10 (версия определяется `global.json`)

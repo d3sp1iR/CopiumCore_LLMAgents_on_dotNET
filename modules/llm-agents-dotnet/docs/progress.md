@@ -73,6 +73,15 @@
 - Локальный Ollama smoke выполнен после запуска daemon: `/api/tags` показал `qwen3:4b-instruct` с capability `tools`; прямой `/api/chat` smoke вернул `done=true` и `getObject(objectId=req-17)`. OpenAI больше не является частью локального E2/E3 профиля. После удаления OpenAI dependency и добавления `--live-a` CI для [4444750](https://github.com/d3sp1iR/CopiumCore_LLMAgents_on_dotNET/actions/runs/45084235255) зелёный: restore, Release build и все тесты solution.
 - Ограничения: восстановление не повторяет неопределённый running execution и не создаёт поздних proposals.
 
+## 2026-12-10 — автономный E4 profile и локальный Storage fixture
+
+- По решению пользователя внешние провайдеры и подключение к live API не являются требованиями продукта; целевой профиль — локальные зависимости и заглушки.
+- Добавлен отдельный runnable `CopiumCore.StorageFixture`: синтетические snapshots, memory, structured query, Pending proposal, атомарное approve/reject, committedRevision и event polling. Запуск: `dotnet run -c Release --project modules/llm-agents-dotnet/src/CopiumCore.StorageFixture -- --urls http://127.0.0.1:5080`.
+- Фактическая HTTP-проверка fixture: `/health` → `Healthy`, `/api/v1/revisions/head` → revision `42`. Integration test использует настоящий MetagraphStorageClient поверх HTTP и проходит полный snapshot/proposal/decision/historical-read сценарий.
+- Reviewer headers зарегистрированы только при `CopiumCore:Demo=true`; production не получает `HeaderIdentityContext` по умолчанию. Это безопасная автономная заглушка, не production identity.
+- Полный прогон `dotnet restore CopiumCore.slnx`, Release build и `dotnet test CopiumCore.slnx -c Release --no-build`: 90 тестов прошли (Domain 11, AgentRuntime 26, Infrastructure 31, TestGraphApi 4, API 18), build 0 warnings/0 errors.
+- Live external Storage/OTLP/event bus не проверяются и не входят в согласованный локальный scope; MG-07 обозначен not applicable/skipped, а не подменён live-evidence. Отчёт: `docs/mg-acceptance.md`.
+
 ## 2026-11-23 — локальная проверка после установки SDK
 
 - Локально установлен .NET SDK `10.0.100` в пользовательский каталог `/home/despy/.dotnet`, соответствующий `global.json`; добавлены `DOTNET_ROOT` и PATH в `~/.bashrc`.
