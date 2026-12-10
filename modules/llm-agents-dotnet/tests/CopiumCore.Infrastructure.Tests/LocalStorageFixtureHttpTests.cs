@@ -37,6 +37,11 @@ public sealed class LocalStorageFixtureHttpTests
         var events = await client.GetEventsAsync(42);
         Assert.Contains(events, item => item.EventType == "ProposalCommitted" && item.SubjectId == pending.ProposalId);
 
+        var reset = await http.PostAsync("/__fixture/reset", null);
+        Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+        Assert.Equal(42UL, (await client.GetHeadRevisionAsync()).Revision);
+        Assert.Empty(await client.GetEventsAsync(0));
+
         await app.StopAsync();
     }
 }

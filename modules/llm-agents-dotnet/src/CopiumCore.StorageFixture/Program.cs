@@ -19,6 +19,7 @@ public static class StorageFixtureApp
     private static void MapRoutes(WebApplication app)
     {
         app.MapGet("/health", (LocalStorage storage) => Results.Ok(new StorageHealth("Healthy", storage.Head, "CopiumCore.LocalFixture")));
+        app.MapPost("/__fixture/reset", (LocalStorage storage) => { storage.Reset(); return Results.NoContent(); });
         app.MapGet("/api/v1/revisions/head", (LocalStorage storage) => Results.Ok(new StorageRevision(storage.Head, DateTimeOffset.UtcNow)));
         app.MapGet("/api/v1/elements/{id}", (string id, ulong? revision, LocalStorage storage) =>
 {
@@ -48,19 +49,26 @@ public sealed class LocalStorage
     private ulong nextMemory = 1;
     public ulong Head { get; private set; } = 42;
 
-    public LocalStorage()
+    public LocalStorage() => Reset();
+
+    public void Reset()
     {
-        AddElement(new("Atom#101", "Atom", "Application", 42, new Dictionary<string, TypedLiteral>
+        lock (gate)
         {
-            ["groupCode"] = Literal("string", JsonSerializer.SerializeToElement<string?>(null)),
-            ["decisionId"] = Literal("gepRef", JsonSerializer.SerializeToElement("Atom#202"))
-        }));
-        AddElement(new("Atom#202", "Atom", "Decision", 42, new Dictionary<string, TypedLiteral>
-        {
-            ["groupCode"] = Literal("string", JsonSerializer.SerializeToElement("ИУ5-31Б")),
-            ["approved"] = Literal("bool", JsonSerializer.SerializeToElement(true)),
-            ["applicationId"] = Literal("gepRef", JsonSerializer.SerializeToElement("Atom#101"))
-        }));
+            history.Clear(); proposals.Clear(); memories.Clear(); events.Clear();
+            nextMemory = 1; Head = 42;
+            AddElement(new("Atom#101", "Atom", "Application", 42, new Dictionary<string, TypedLiteral>
+            {
+                ["groupCode"] = Literal("string", JsonSerializer.SerializeToElement<string?>(null)),
+                ["decisionId"] = Literal("gepRef", JsonSerializer.SerializeToElement("Atom#202"))
+            }));
+            AddElement(new("Atom#202", "Atom", "Decision", 42, new Dictionary<string, TypedLiteral>
+            {
+                ["groupCode"] = Literal("string", JsonSerializer.SerializeToElement("ИУ5-31Б")),
+                ["approved"] = Literal("bool", JsonSerializer.SerializeToElement(true)),
+                ["applicationId"] = Literal("gepRef", JsonSerializer.SerializeToElement("Atom#101"))
+            }));
+        }
     }
 
     public StorageElement? Get(string id, ulong revision)

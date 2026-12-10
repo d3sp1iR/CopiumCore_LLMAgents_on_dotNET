@@ -19,6 +19,7 @@ trap cleanup EXIT
 dotnet run -c Release --no-build --project modules/llm-agents-dotnet/src/CopiumCore.StorageFixture -- --urls http://127.0.0.1:5080 >"$STORAGE_LOG" 2>&1 &
 STORAGE_PID=$!
 for _ in $(seq 1 100); do curl -fsS http://127.0.0.1:5080/health >/dev/null 2>&1 && break; sleep .1; done
+curl -fsS -X POST http://127.0.0.1:5080/__fixture/reset -o /dev/null
 curl -fsS http://127.0.0.1:5080/health
 echo
 dotnet run -c Release --no-build --project modules/llm-agents-dotnet/src/CopiumCore.Api -- --urls http://127.0.0.1:5000 --CopiumCore:Demo=true --CopiumCore:UseSqlite=true --CopiumCore:UseLocalFixtureAgent=true --CopiumCore:SqlitePath="$DB" --Metagraph:BaseUrl=http://127.0.0.1:5080 >"$API_LOG" 2>&1 &

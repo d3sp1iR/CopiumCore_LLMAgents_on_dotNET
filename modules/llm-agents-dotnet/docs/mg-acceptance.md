@@ -7,7 +7,7 @@
 - Repository acceptance baseline is the current committed tree; the report is updated after each autonomous release-profile change.
 - .NET SDK: `10.0.100` (`global.json`).
 - Storage contract: `contracts/Metagraph_Storage_OpenAPI.yaml`, SHA-256 `ab299fef05b2c6c9bcaf914cb3b7f788b95f4d91172ccd965529149029c648f0`.
-- Local Storage fixture: `http://127.0.0.1:5080`, `/health` returned `Healthy`, head revision `42` during this run. Start command: `dotnet run -c Release --project modules/llm-agents-dotnet/src/CopiumCore.StorageFixture -- --urls http://127.0.0.1:5080`.
+- Local Storage fixture: `http://127.0.0.1:5080`, `/health` returned `Healthy`, head revision `42` during this run. Start command: `dotnet run -c Release --project modules/llm-agents-dotnet/src/CopiumCore.StorageFixture -- --urls http://127.0.0.1:5080`. Fixture reset is `POST /__fixture/reset`; it is explicitly local-only.
 - External/live Storage URL: **not configured** (`METAGRAPH__BASEURL`, `STORAGE_URL` and `METAGRAPH_BASE_URL` absent); external MG-07 marked not applicable/skipped for the agreed local-only profile.
 - Live OTLP collector: **not configured** (`OpenTelemetry:OtlpEndpoint` absent).
 - Live event bus: **not configured** (`EventBus:Url` absent).
@@ -41,9 +41,9 @@ Latest complete test counts:
 - API: 18
 - StorageFixture: included in build and exercised by Infrastructure HTTP acceptance test
 - Total: **90 passed**
-- Local Console → API → deterministic fixture agent → Storage proposal → reviewer approve → event → old/new revision rehearsal: **passed**.
+- Local Console → API → deterministic fixture agent → Storage proposal → reviewer approve → event → old/new revision rehearsal: **passed**, repeatable with fixture reset.
 
-The first concurrent solution test invocation had one transient API test-host timeout in `DemoRunIsIdempotentAndSerializesSession`; the latest complete rerun passed API 18/18 and the full solution passed 89/89.
+Latest complete run on 2026-12-10 passed all 90 tests. The separate rehearsal also passed end-to-end and confirmed revision 42 unchanged and revision 43 committed.
 
 ## Interpretation
 
