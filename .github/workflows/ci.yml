@@ -17,4 +17,22 @@ jobs:
       - name: Build
         run: dotnet build CopiumCore.slnx -c Release --no-restore
       - name: Test
-        run: dotnet test CopiumCore.slnx -c Release --no-build
+        run: dotnet test CopiumCore.slnx -c Release --no-build --logger trx --results-directory "$GITHUB_WORKSPACE/TestResults"
+      - name: Run the local Compose scenario
+        run: |
+          docker compose up -d --build --wait
+          export COPIUMCORE_E4_API_URL=http://127.0.0.1:5000
+          export COPIUMCORE_E4_STORAGE_URL=http://127.0.0.1:5080
+          set -o pipefail
+          bash modules/llm-agents-dotnet/tools/local_e4_rehearsal.sh | tee TestResults/compose-e4.log
+          sha256sum modules/llm-agents-dotnet/contracts/*.yaml > TestResults/contracts.sha256
+      - name: Stop local services
+        if: always()
+        run: docker compose down
+      - name: Preserve acceptance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: copiumcore-acceptance
+          path: TestResults/
+          if-no-files-found: ignore

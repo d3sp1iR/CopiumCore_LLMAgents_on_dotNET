@@ -13,9 +13,9 @@ public sealed record RunCreate(string AgentId, string SessionId, string TaskId, 
 public sealed record SourceRef(string ObjectId, string Version, string? Field = null);
 public sealed record RunResult(string Outcome, string Summary, SourceRef[] Evidence, string[] ProposalIds);
 public sealed record PreparedProposal(string Id, string TargetObjectId, string Field, JsonElement Before, JsonElement After, string Reason, SourceRef[] Evidence);
-public sealed record ExecutionResult(string Outcome, string Summary, SourceRef[] Evidence, PreparedProposal[] Proposals);
+public sealed record ExecutionResult(string Outcome, string Summary, SourceRef[] Evidence, PreparedProposal[] Proposals, ulong? SnapshotRevision = null);
 public sealed record ProposalView(string Id, string RunId, string Status, string TargetObjectId, string Field, JsonElement Before, JsonElement After, string Reason, SourceRef[] Evidence, int Version = 1,
-    string? RemoteProposalId = null, ulong? SnapshotRevision = null, ulong? CommittedRevision = null, string? RemoteStatus = null);
+    string? RemoteProposalId = null, ulong? SnapshotRevision = null, ulong? CommittedRevision = null, string? RemoteStatus = null, string OwnerId = "demo-user");
 
 // Implementations must respect cancellation and return only results they can substantiate.
 public interface IAgentExecutor

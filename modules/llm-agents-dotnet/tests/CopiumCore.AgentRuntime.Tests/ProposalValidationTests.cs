@@ -24,6 +24,34 @@ public class ProposalValidationTests
         new([new GraphObject("app-1", targetType, "a1", JsonSerializer.Deserialize<JsonElement>(target)),
              new GraphObject("decision-1", decisionType, "d1", JsonSerializer.Deserialize<JsonElement>(decision))]);
 
+    [Theory]
+    [InlineData("Проверь заявку req-17 и предложи шифр группы по решению комиссии", true)]
+    [InlineData("Прочитай заявку req-17 и сообщи шифр группы", false)]
+    [InlineData("Change groupCode for app-1", true)]
+    [InlineData("Покажи шифр группы, ничего не меняй и не предлагай исправление", false)]
+    public void DetectsExplicitChangeIntent(string input, bool expected) =>
+        Assert.Equal(expected, AgentExecutor.IsGroupCodeChangeRequest(input));
+
+    [Fact]
+    public void Explicit_change_is_prepared_from_reads_without_model_candidate()
+    {
+        var result = AgentExecutor.PrepareFromReads("Change groupCode for app-1", Reads());
+
+        var proposal = Assert.IsType<PreparedProposal>(result!.Proposal);
+        Assert.Equal("proposalCreated", result.Outcome);
+        Assert.Equal("app-1", proposal.ObjectId);
+        Assert.Equal("new-group", proposal.After);
+        Assert.Equal(new[] { "app-1", "decision-1" }, proposal.Evidence.Select(x => x.ObjectId).Distinct());
+    }
+
+    [Fact]
+    public void Explicit_change_without_grounded_reads_cannot_be_answered()
+    {
+        var result = AgentExecutor.PrepareFromReads("Change groupCode for app-1", new ConcurrentBag<GraphObject>());
+
+        Assert.Null(result);
+    }
+
     [Fact]
     public void Valid_candidate_produces_runtime_owned_proposal_and_evidence()
     {

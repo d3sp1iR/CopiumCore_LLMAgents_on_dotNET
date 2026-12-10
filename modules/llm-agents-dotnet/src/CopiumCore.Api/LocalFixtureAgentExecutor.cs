@@ -30,6 +30,6 @@ public sealed class LocalFixtureAgentExecutor(ISnapshotGraphReader reader) : IAg
             return new ExecutionResult("answered", $"Group code is already {groupCode.GetString()}.", sources, []);
         var proposal = new PreparedProposal(Guid.NewGuid().ToString("N"), target.Id, "groupCode", before,
             groupCode.Clone(), "Use the approved group code from the local decision fixture.", sources);
-        return new ExecutionResult("proposalCreated", "Local fixture prepared a reviewer proposal from snapshot evidence.", sources, [proposal]);
+        return new ExecutionResult("proposalCreated", "Local fixture prepared a reviewer proposal from snapshot evidence.", sources, [proposal], snapshot.Revision);
     }
 }

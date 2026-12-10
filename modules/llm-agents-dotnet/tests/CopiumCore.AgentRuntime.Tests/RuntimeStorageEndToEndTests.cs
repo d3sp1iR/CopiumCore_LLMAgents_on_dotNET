@@ -21,11 +21,15 @@ public sealed class RuntimeStorageEndToEndTests
         var executor = new AgentExecutor(chat, new LatestReader(storage), storage, reader);
 
         var result = await executor.ExecuteAsync(new ExecutionRequest(
-            "Read application app-1", "user-1", "corr-1", "agent-1", "session-1", "task-1"), default);
+            "Read application app-1", "user-1", "corr-1", "agent-1", "session-1", "task-1",
+            ToolAllowlist: ["getObject"], SystemInstruction: "Only read approved sources."), default);
         var memory = await storage.SearchMemoryAsync(new(
             new MemoryScopeDto("agent-1", "user-1", "session-1", "task-1"), "Episodic", "answer", Limit: 5));
 
         Assert.Equal("answered", result.Outcome);
+        Assert.Equal(42UL, result.SnapshotRevision);
+        Assert.Equal(["getObject"], chat.RegisteredTools);
+        Assert.Contains("Only read approved sources.", chat.SystemText);
         Assert.Equal(new[] { 42UL }, storageHandler.ElementRevisions);
         Assert.Equal(42UL, storageHandler.MemoryRevision);
         Assert.Single(memory);
@@ -49,6 +53,8 @@ public sealed class RuntimeStorageEndToEndTests
     private sealed class ToolCallingClient : IChatClient
     {
         private int calls;
+        public string[] RegisteredTools { get; private set; } = [];
+        public string SystemText { get; private set; } = "";
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default)
@@ -56,6 +62,9 @@ public sealed class RuntimeStorageEndToEndTests
             calls++;
             if (calls == 1)
             {
+                RegisteredTools = options?.Tools?.OfType<AIFunction>().Select(tool => tool.Name).ToArray() ?? [];
+                SystemText = (options?.Instructions ?? "") + "\n" +
+                    string.Join("\n", messages.Where(message => message.Role == ChatRole.System).Select(message => message.Text));
                 var call = new FunctionCallContent("call-1", "getObject", new Dictionary<string, object?> { ["objectId"] = "app-1" });
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [call])));
             }

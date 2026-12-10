@@ -15,7 +15,8 @@ public sealed class HttpChangeWriter(HttpClient client) : IChangeWriter
 
         using var response = await client.PutAsJsonAsync(
             $"objects/{Uri.EscapeDataString(request.ObjectId)}/attributes/{Uri.EscapeDataString(request.Field)}",
-            new { value = request.Value, expectedVersion = request.ExpectedVersion, operationId = request.OperationId },
+            new { value = request.Value, expectedVersion = request.ExpectedVersion, operationId = request.OperationId,
+                expectedSources = request.ExpectedSources },
             cancellationToken);
         if (response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed)
             return null;

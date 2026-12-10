@@ -9,7 +9,8 @@ public static class StorageFixtureApp
     public static WebApplication Build(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
-        builder.Services.AddSingleton<LocalStorage>();
+        builder.Services.AddSingleton(_ => new LocalStorage(builder.Configuration["StorageFixture:MemoryPath"],
+            builder.Configuration["StorageFixture:GraphJournalPath"]));
         var app = builder.Build();
         app.Logger.LogWarning("Local Storage fixture uses synthetic data and is not a production metagraph service.");
         MapRoutes(app);
@@ -21,14 +22,19 @@ public static class StorageFixtureApp
         app.MapGet("/health", (LocalStorage storage) => Results.Ok(new StorageHealth("Healthy", storage.Head, "CopiumCore.LocalFixture")));
         app.MapPost("/__fixture/reset", (LocalStorage storage) => { storage.Reset(); return Results.NoContent(); });
         app.MapGet("/api/v1/revisions/head", (LocalStorage storage) => Results.Ok(new StorageRevision(storage.Head, DateTimeOffset.UtcNow)));
-        app.MapGet("/api/v1/elements/{id}", (string id, ulong? revision, LocalStorage storage) =>
-{
+        app.MapGet("/api/v1/elements/{id}", (string id, ulong? revision, bool? includeChildren, bool? includeLinks, LocalStorage storage) =>
+        {
             var element = storage.Get(id, revision ?? storage.Head);
-            return element is null ? Results.NotFound() : Results.Ok(element);
+            return element is null ? Results.NotFound() : Results.Ok(element with
+            {
+                Children = includeChildren == true ? element.Children : null,
+                Links = includeLinks == true ? element.Links : null
+            });
         });
         app.MapPost("/api/v1/memory/items", (MemoryPutRequest request, LocalStorage storage) => Results.Ok(storage.PutMemory(request)));
         app.MapPost("/api/v1/memory/search", (MemorySearchRequest request, LocalStorage storage) => Results.Ok(storage.SearchMemory(request)));
-        app.MapPost("/api/v1/query/structured", (StructuredQueryRequest request, LocalStorage storage) => Results.Ok(storage.Query(request)));
+        app.MapPost("/api/v1/query/structured", (StructuredQueryRequest request, LocalStorage storage) =>
+            storage.Query(request) is { } result ? Results.Ok(result) : Results.UnprocessableEntity(new { code = "QUERY_INVALID" }));
         app.MapPost("/api/v1/proposals", (CreateStorageProposal request, LocalStorage storage) => Results.Json(storage.Create(request), statusCode: 201));
         app.MapPost("/api/v1/proposals/{id}/decision", (string id, StorageProposalDecision decision, LocalStorage storage) =>
 {
@@ -44,69 +50,81 @@ public sealed class LocalStorage
     private readonly object gate = new();
     private readonly Dictionary<string, SortedDictionary<ulong, StorageElement>> history = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StorageProposal> proposals = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, MemoryItemDto> memories = new(StringComparer.Ordinal);
+    private readonly FixtureMemoryStore memory;
+    private readonly FixtureGraphJournal journal;
     private readonly List<StorageEvent> events = [];
-    private ulong nextMemory = 1;
     public ulong Head { get; private set; } = 42;
 
-    public LocalStorage() => Reset();
+    public LocalStorage(string? memoryPath = null, string? graphJournalPath = null)
+    {
+        memory = new FixtureMemoryStore(memoryPath);
+        journal = new FixtureGraphJournal(graphJournalPath);
+        SeedGraph();
+        journal.Read(LoadEntry);
+    }
 
     public void Reset()
     {
         lock (gate)
         {
-            history.Clear(); proposals.Clear(); memories.Clear(); events.Clear();
-            nextMemory = 1; Head = 42;
-            AddElement(new("Atom#101", "Atom", "Application", 42, new Dictionary<string, TypedLiteral>
-            {
-                ["groupCode"] = Literal("string", JsonSerializer.SerializeToElement<string?>(null)),
-                ["decisionId"] = Literal("gepRef", JsonSerializer.SerializeToElement("Atom#202"))
-            }));
-            AddElement(new("Atom#202", "Atom", "Decision", 42, new Dictionary<string, TypedLiteral>
-            {
-                ["groupCode"] = Literal("string", JsonSerializer.SerializeToElement("ИУ5-31Б")),
-                ["approved"] = Literal("bool", JsonSerializer.SerializeToElement(true)),
-                ["applicationId"] = Literal("gepRef", JsonSerializer.SerializeToElement("Atom#101"))
-            }));
+            journal.Clear();
+            memory.Clear();
+            SeedGraph();
         }
+    }
+
+    private void SeedGraph()
+    {
+        history.Clear();
+        proposals.Clear();
+        events.Clear();
+        Head = 42;
+        var supportedBy = new StorageLink("supportedBy", "Atom#101", "Atom#202", true, Head);
+        AddElement(new("MetaAtom#300", "MetaAtom", "Project", Head, [],
+            Children: ["Atom#101"]));
+        AddElement(new("Atom#101", "Atom", "Application", Head, new Dictionary<string, TypedLiteral>
+        {
+            ["groupCode"] = Literal("string", JsonSerializer.SerializeToElement<string?>(null)),
+            ["decisionId"] = Literal("gepRef", JsonSerializer.SerializeToElement("Atom#202"))
+        }, Links: [supportedBy]));
+        AddElement(new("Atom#202", "Atom", "Decision", Head, new Dictionary<string, TypedLiteral>
+        {
+            ["groupCode"] = Literal("string", JsonSerializer.SerializeToElement("ИУ5-31Б")),
+            ["approved"] = Literal("bool", JsonSerializer.SerializeToElement(true)),
+            ["applicationId"] = Literal("gepRef", JsonSerializer.SerializeToElement("Atom#101"))
+        }, Links: [supportedBy]));
     }
 
     public StorageElement? Get(string id, ulong revision)
     {
-        lock (gate) return history.TryGetValue(id, out var snapshots) && snapshots.TryGetValue(revision, out var item) ? Clone(item) : null;
+        lock (gate) return revision <= Head && history.TryGetValue(id, out var snapshots) &&
+            AtRevision(snapshots, revision) is { } item ? Clone(item) : null;
     }
 
     public MemoryItemDto PutMemory(MemoryPutRequest request)
     {
-        lock (gate)
-        {
-            var id = $"memory-{nextMemory++}";
-            var item = new MemoryItemDto(id, $"key-{id}", request.Scope, request.MemoryKind, request.Content,
-                request.Tags, request.Source, request.Author, Head, DateTimeOffset.UtcNow, request.StructuredFact);
-            memories[id] = item;
-            return item;
-        }
+        lock (gate) return memory.Put(request, Head);
     }
 
     public IReadOnlyList<MemoryItemDto> SearchMemory(MemorySearchRequest request)
     {
-        lock (gate) return memories.Values.Where(item => item.Scope == request.Scope &&
-            (request.MemoryKind is null || item.MemoryKind == request.MemoryKind) &&
-            (request.QueryText is null || item.Content.Contains(request.QueryText, StringComparison.OrdinalIgnoreCase)))
-            .Take(request.Limit).ToArray();
+        lock (gate) return memory.Search(request);
     }
 
-    public StructuredQueryResponse Query(StructuredQueryRequest request)
+    public StructuredQueryResponse? Query(StructuredQueryRequest request)
     {
         lock (gate)
         {
             var revision = request.Revision ?? Head;
-            var elements = history.Values.Select(snapshots => snapshots.GetValueOrDefault(revision)).Where(item => item is not null).Cast<StorageElement>();
-            if (request.ElementType is not null) elements = elements.Where(item => item.Type == request.ElementType);
-            var found = elements.Take(request.Take).ToArray();
-            return new StructuredQueryResponse(revision, found.LongLength, found);
+            if (revision > Head) return null;
+            var snapshot = history.Values.Select(versions => AtRevision(versions, revision))
+                .OfType<StorageElement>().ToDictionary(element => element.Id, StringComparer.Ordinal);
+            return FixtureStructuredQuery.Execute(request, revision, snapshot);
         }
     }
+
+    private static StorageElement? AtRevision(SortedDictionary<ulong, StorageElement> history, ulong revision) =>
+        history.LastOrDefault(entry => entry.Key <= revision).Value;
 
     public StorageProposal Create(CreateStorageProposal request)
     {
@@ -114,9 +132,8 @@ public sealed class LocalStorage
         {
             var proposal = new StorageProposal($"proposal-{Guid.NewGuid():N}", "Pending", request.BaseRevision,
                 request.Operations, AgentId: request.AgentId, Reason: request.Reason);
-            proposals.Add(proposal.ProposalId, proposal);
-            events.Add(new($"event-{events.Count + 1}", Head, "ProposalCreated", proposal.ProposalId, DateTimeOffset.UtcNow));
-            return proposal;
+            return Append(proposal, new StorageEvent($"event-{events.Count + 1}", Head, "ProposalCreated",
+                proposal.ProposalId, DateTimeOffset.UtcNow), []);
         }
     }
 
@@ -127,9 +144,7 @@ public sealed class LocalStorage
             if (!proposals.TryGetValue(id, out var proposal) || proposal.Status != "Pending") return null;
             if (!decision.Approve)
             {
-                var rejected = proposal with { Status = "Rejected" };
-                proposals[id] = rejected;
-                return rejected;
+                return Append(proposal with { Status = "Rejected" }, null, []);
             }
             if (proposal.BaseRevision != Head)
             {
@@ -137,28 +152,57 @@ public sealed class LocalStorage
                 proposals[id] = conflicted;
                 return conflicted;
             }
-            var commitRevision = ++Head;
+            var commitRevision = Head + 1;
+            var updates = new Dictionary<string, StorageElement>(StringComparer.Ordinal);
             foreach (var operation in proposal.Operations)
             {
-                if (operation.OperationType != "UpdateElement" || operation.TargetId is null || operation.Payload is not { } payload) continue;
-                if (!history.TryGetValue(operation.TargetId, out var snapshots) || !snapshots.TryGetValue(commitRevision - 1, out var target)) continue;
+                if (operation.OperationType != "UpdateElement" || operation.TargetId is null ||
+                    operation.Payload is not { ValueKind: JsonValueKind.Object } payload ||
+                    !payload.TryGetProperty("setAttributes", out var fields) ||
+                    fields.ValueKind != JsonValueKind.Object ||
+                    !history.TryGetValue(operation.TargetId, out var snapshots) ||
+                    (updates.GetValueOrDefault(operation.TargetId) ?? AtRevision(snapshots, Head)) is not { } target)
+                    return Conflict(proposal);
+
                 var attributes = new Dictionary<string, TypedLiteral>(target.Attributes);
-                if (payload.TryGetProperty("setAttributes", out var setAttributes))
-                    foreach (var property in setAttributes.EnumerateObject())
-                    {
-                        var dataType = property.Value.GetProperty("dataType").GetString()!;
-                        using var valueDocument = JsonDocument.Parse(property.Value.GetProperty("value").GetRawText());
-                        attributes[property.Name] = new TypedLiteral(dataType, valueDocument.RootElement.Clone());
-                    }
-                var updated = target with { Revision = commitRevision, Attributes = attributes };
-                AddElement(updated);
+                foreach (var field in fields.EnumerateObject())
+                {
+                    if (field.Value.ValueKind != JsonValueKind.Object ||
+                        !field.Value.TryGetProperty("dataType", out var dataType) || dataType.ValueKind != JsonValueKind.String ||
+                        !field.Value.TryGetProperty("value", out var value))
+                        return Conflict(proposal);
+                    attributes[field.Name] = new TypedLiteral(dataType.GetString()!, value.Clone());
+                }
+                updates[operation.TargetId] = target with { Revision = commitRevision, Attributes = attributes };
             }
+
+            if (updates.Count == 0) return Conflict(proposal);
             var committed = proposal with { Status = "Approved", CommittedRevision = commitRevision };
-            proposals[id] = committed;
-            events.Add(new($"event-{events.Count + 1}", commitRevision, "ProposalCommitted", id, DateTimeOffset.UtcNow,
-                JsonSerializer.SerializeToElement(new { proposalId = id })));
-            return committed;
+            var change = new StorageEvent($"event-{events.Count + 1}", commitRevision, "ProposalCommitted", id,
+                DateTimeOffset.UtcNow, JsonSerializer.SerializeToElement(new { proposalId = id }));
+            return Append(committed, change, updates.Values.ToArray());
         }
+    }
+
+    private StorageProposal Conflict(StorageProposal proposal)
+    {
+        return Append(proposal with { Status = "Conflicted" }, null, []);
+    }
+
+    private StorageProposal Append(StorageProposal proposal, StorageEvent? change, StorageElement[] updates)
+    {
+        var entry = new GraphJournalEntry(proposal, change, updates);
+        journal.Append(entry);
+        LoadEntry(entry);
+        return proposal;
+    }
+
+    private void LoadEntry(GraphJournalEntry entry)
+    {
+        foreach (var item in entry.Updates) AddElement(item);
+        if (entry.Proposal.CommittedRevision is { } revision) Head = Math.Max(Head, revision);
+        proposals[entry.Proposal.ProposalId] = entry.Proposal;
+        if (entry.Event is not null) events.Add(entry.Event);
     }
 
     public IReadOnlyList<StorageEvent> EventsSince(ulong sinceRevision)

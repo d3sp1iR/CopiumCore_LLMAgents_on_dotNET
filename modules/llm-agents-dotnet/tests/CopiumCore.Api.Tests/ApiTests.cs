@@ -28,6 +28,7 @@ public sealed class ApiTests
             app.Urls.Add("http://127.0.0.1:0"); await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
             var agent = await (await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true })).Content.ReadFromJsonAsync<JsonElement>();
             var session = await (await client.PostAsJsonAsync("/api/llm/v1/sessions", new { agentId = agent.GetProperty("id").GetString() })).Content.ReadFromJsonAsync<JsonElement>();
             client.DefaultRequestHeaders.Add("Idempotency-Key", "loss-run");
@@ -41,7 +42,10 @@ public sealed class ApiTests
             var reconciling = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/proposal-sqlite");
             Assert.Equal("reconciling", reconciling.GetProperty("status").GetString());
             handler.LoseDecisionResponse = false;
-            var reconcile = await client.PostAsync("/api/llm/v1/proposals/proposal-sqlite/reconcile", null);
+            using var reconciliation = new HttpRequestMessage(HttpMethod.Post, "/api/llm/v1/proposals/proposal-sqlite/reconcile");
+            reconciliation.Headers.Add("X-User-Id", "reviewer-1");
+            reconciliation.Headers.Add("X-Role", "reviewer");
+            var reconcile = await client.SendAsync(reconciliation);
             Assert.Equal(HttpStatusCode.OK, reconcile.StatusCode);
             var final = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/proposal-sqlite");
             Assert.Equal("approved", final.GetProperty("status").GetString());
@@ -65,6 +69,7 @@ public sealed class ApiTests
             app.Urls.Add("http://127.0.0.1:0"); await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
             var agent = await (await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true })).Content.ReadFromJsonAsync<JsonElement>();
             var session = await (await client.PostAsJsonAsync("/api/llm/v1/sessions", new { agentId = agent.GetProperty("id").GetString() })).Content.ReadFromJsonAsync<JsonElement>();
             client.DefaultRequestHeaders.Add("Idempotency-Key", "storage-lifecycle");
@@ -81,6 +86,8 @@ public sealed class ApiTests
             Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(approve)).StatusCode);
             proposal = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/proposal-sqlite");
             Assert.Equal("approved", proposal.GetProperty("status").GetString()); Assert.Equal(43, proposal.GetProperty("committedRevision").GetInt64());
+            var events = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/proposal-sqlite/audit");
+            Assert.Equal("approve", Assert.Single(events.GetProperty("items").EnumerateArray()).GetProperty("action").GetString());
         }
         finally { if (File.Exists(database)) File.Delete(database); }
     }
@@ -104,12 +111,13 @@ public sealed class ApiTests
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
 
         var query = await client.PostAsJsonAsync("/api/llm/v1/storage/query", new { take = 1 });
         Assert.Equal(HttpStatusCode.OK, query.StatusCode);
         Assert.Equal("/api/v1/query/structured", handler.LastPath);
 
-        var memory = await client.PostAsJsonAsync("/api/llm/v1/storage/memory", new { scope = new { agentId = "agent-1" }, memoryKind = "fact", content = "hello" });
+        var memory = await client.PostAsJsonAsync("/api/llm/v1/storage/memory", new { scope = new { agentId = "agent-1" }, memoryKind = "Episodic", content = "hello" });
         Assert.Equal(HttpStatusCode.OK, memory.StatusCode);
         Assert.Equal("/api/v1/memory/items", handler.LastPath);
 
@@ -125,6 +133,7 @@ public sealed class ApiTests
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
         var response = await client.PostAsJsonAsync("/api/llm/v1/storage/query", new { take = 1 });
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal("DEPENDENCY_UNAVAILABLE", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
@@ -138,6 +147,7 @@ public sealed class ApiTests
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
         var create = await client.PostAsJsonAsync("/api/llm/v1/agents", new
         {
             name = "crud-agent", purpose = "test", modelProfile = "demo", systemInstruction = "test",
@@ -187,6 +197,7 @@ public sealed class ApiTests
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
         var agentResponse = await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true });
         Assert.Equal(HttpStatusCode.Created, agentResponse.StatusCode);
         var agent = await agentResponse.Content.ReadFromJsonAsync<JsonElement>();
@@ -245,6 +256,7 @@ public sealed class ApiTests
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
             var agentResponse = await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true });
             var agent = await agentResponse.Content.ReadFromJsonAsync<JsonElement>();
             var session = await (await client.PostAsJsonAsync("/api/llm/v1/sessions", new { agentId = agent.GetProperty("id").GetString() })).Content.ReadFromJsonAsync<JsonElement>();
@@ -263,7 +275,7 @@ public sealed class ApiTests
             Assert.Equal(1, proposal.GetProperty("version").GetInt32());
             var indexed = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/proposals/by-source/doc-9");
             Assert.Contains("proposal-sqlite", indexed.GetProperty("items").EnumerateArray().Select(item => item.GetString()));
-            for (var i = 0; i < 100 && sink.Events.Count == 0; i++) await Task.Delay(20);
+            for (var i = 0; i < 100 && !sink.Events.Any(item => item.EventId == "evt-proposal-sqlite"); i++) await Task.Delay(20);
             Assert.Contains(sink.Events, item => item.Type == "llm.proposal.created" && item.AggregateId == "proposal-sqlite");
             var createdCount = sink.Events.Count(item => item.EventId == "evt-proposal-sqlite");
             await Task.Delay(300);
@@ -314,6 +326,7 @@ public sealed class ApiTests
             await api.StartAsync();
             var apiAddress = api.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(apiAddress) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
             var agent = await (await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true })).Content.ReadFromJsonAsync<JsonElement>();
             var session = await (await client.PostAsJsonAsync("/api/llm/v1/sessions", new { agentId = agent.GetProperty("id").GetString() })).Content.ReadFromJsonAsync<JsonElement>();
             client.DefaultRequestHeaders.Add("Idempotency-Key", "concurrent-run");
@@ -376,6 +389,7 @@ public sealed class ApiTests
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
             var agent = await (await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true })).Content.ReadFromJsonAsync<JsonElement>();
             var session = await (await client.PostAsJsonAsync("/api/llm/v1/sessions", new { agentId = agent.GetProperty("id").GetString() })).Content.ReadFromJsonAsync<JsonElement>();
             client.DefaultRequestHeaders.Add("Idempotency-Key", "stale-run");
@@ -411,6 +425,7 @@ public sealed class ApiTests
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
             var agent = await (await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true })).Content.ReadFromJsonAsync<JsonElement>();
             var session = await (await client.PostAsJsonAsync("/api/llm/v1/sessions", new { agentId = agent.GetProperty("id").GetString() })).Content.ReadFromJsonAsync<JsonElement>();
             client.DefaultRequestHeaders.Add("Idempotency-Key", "cancel-run");
@@ -445,6 +460,7 @@ public sealed class ApiTests
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
             var agent = await (await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true })).Content.ReadFromJsonAsync<JsonElement>();
             var session = await (await client.PostAsJsonAsync("/api/llm/v1/sessions", new { agentId = agent.GetProperty("id").GetString() })).Content.ReadFromJsonAsync<JsonElement>();
             client.DefaultRequestHeaders.Add("Idempotency-Key", "timeout-run");
@@ -488,6 +504,7 @@ public sealed class ApiTests
             await second.StartAsync();
             var address = second.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
             var recovered = await client.GetFromJsonAsync<JsonElement>("/api/llm/v1/runs/run-interrupted");
             Assert.Equal("failed", recovered.GetProperty("status").GetString());
             Assert.Equal("RUN_INTERRUPTED", recovered.GetProperty("errorCode").GetString());
@@ -511,6 +528,7 @@ public sealed class ApiTests
                 await first.StartAsync();
                 var address = first.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
                 using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
                 var agent = await (await client.PostAsJsonAsync("/api/llm/v1/agents", new { name = "agent", purpose = "test", modelProfile = "demo", systemInstruction = "test", toolAllowlist = Array.Empty<string>(), memoryPolicy = new { }, accessPolicy = new { }, enabled = true })).Content.ReadFromJsonAsync<JsonElement>();
                 var session = await (await client.PostAsJsonAsync("/api/llm/v1/sessions", new { agentId = agent.GetProperty("id").GetString() })).Content.ReadFromJsonAsync<JsonElement>();
                 client.DefaultRequestHeaders.Add("Idempotency-Key", "restart-run");
@@ -529,6 +547,7 @@ public sealed class ApiTests
             await second.StartAsync();
             var secondAddress = second.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var restartedClient = new HttpClient { BaseAddress = new Uri(secondAddress) };
+            restartedClient.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); restartedClient.DefaultRequestHeaders.Add("X-Role", "operator");
             var persisted = await restartedClient.GetFromJsonAsync<JsonElement>($"/api/llm/v1/runs/{runId}");
             Assert.Equal("succeeded", persisted.GetProperty("status").GetString());
         }
@@ -546,6 +565,7 @@ public sealed class ApiTests
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("X-User-Id", "demo-user"); client.DefaultRequestHeaders.Add("X-Role", "operator");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/api/llm/v1/agents")).StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/ready")).StatusCode);
     }
@@ -562,6 +582,7 @@ public sealed class ApiTests
             var json = LastPath switch
             {
                 "/api/v1/revisions/head" => "{\"revision\":42,\"committedAtUtc\":\"2026-12-08T00:00:00Z\"}",
+                "/api/v1/elements/doc-9" when ProposalLifecycle => """{"id":"doc-9","kind":"Atom","type":"Decision","revision":3,"attributes":{"groupCode":{"dataType":"string","value":"ИУ5-31Б"}}}""",
                 "/api/v1/proposals" when ProposalLifecycle => "{\"proposalId\":\"remote-1\",\"status\":\"Pending\",\"baseRevision\":42,\"operations\":[]}",
                 "/api/v1/proposals/remote-1/decision" when ProposalLifecycle => LoseDecisionResponse ? throw new HttpRequestException("simulated response loss") : "{\"proposalId\":\"remote-1\",\"status\":\"Approved\",\"baseRevision\":42,\"committedRevision\":43,\"operations\":[]}",
                 "/api/v1/events/stream" when ProposalLifecycle => "[{\"eventId\":\"event-43\",\"revision\":43,\"eventType\":\"ProposalCommitted\",\"subjectId\":\"remote-1\",\"timestampUtc\":\"2026-12-08T00:00:00Z\"}]",
@@ -586,10 +607,12 @@ public sealed class ApiTests
 
     private sealed class RecordingSink : IEventSink
     {
-        public List<OutboxEvent> Events { get; } = [];
+        private readonly System.Collections.Concurrent.ConcurrentQueue<OutboxEvent> events = new();
+        public IReadOnlyList<OutboxEvent> Events => events.ToArray();
+
         public Task PublishAsync(OutboxEvent eventItem, CancellationToken cancellationToken)
         {
-            lock (Events) Events.Add(eventItem);
+            events.Enqueue(eventItem);
             return Task.CompletedTask;
         }
     }

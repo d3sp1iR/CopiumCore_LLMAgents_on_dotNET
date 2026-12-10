@@ -33,6 +33,8 @@ internal static class ConsoleApp
             Validate(settings);
 
             using var client = new HttpClient { BaseAddress = new Uri(settings.BaseUrl!.TrimEnd('/') + "/") };
+            client.DefaultRequestHeaders.Add("X-User-Id", settings.UserId ?? "demo-user");
+            client.DefaultRequestHeaders.Add("X-Role", settings.Role ?? "operator");
             if (!string.IsNullOrWhiteSpace(settings.BearerToken))
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.BearerToken);
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(settings.TimeoutSeconds));
@@ -177,6 +179,8 @@ internal sealed class Settings
     public string? TaskId { get; set; }
     public string? IdempotencyKey { get; set; }
     public string? BearerToken { get; set; }
+    public string? UserId { get; set; }
+    public string? Role { get; set; }
     public int PollIntervalSeconds { get; set; } = 1;
     public int TimeoutSeconds { get; set; } = 300;
     public AgentSettings? Agent { get; set; }

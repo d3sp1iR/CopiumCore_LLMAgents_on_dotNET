@@ -1,6 +1,10 @@
 namespace CopiumCore.Api;
 
-public sealed record TrustedIdentity(string UserId, IReadOnlySet<string> Roles);
+public sealed record TrustedIdentity(string UserId, IReadOnlySet<string> Roles)
+{
+    public bool CanRead(ProposalView proposal) => UserId == proposal.OwnerId || Roles.Contains("reviewer");
+    public bool CanReview(ProposalView proposal) => Roles.Contains("reviewer") && CanRead(proposal);
+}
 
 public interface IIdentityContext
 {

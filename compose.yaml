@@ -1,0 +1,64 @@
+services:
+  storage:
+    build:
+      context: .
+      dockerfile: modules/llm-agents-dotnet/Dockerfile
+      args:
+        COPIUM_PROJECT: CopiumCore.StorageFixture
+    command: ["CopiumCore.StorageFixture.dll"]
+    environment:
+      StorageFixture__MemoryPath: /app/data/memory.json
+      StorageFixture__GraphJournalPath: /app/data/graph.jsonl
+    volumes:
+      - fixture-memory:/app/data
+    ports:
+      - "127.0.0.1:${COPIUM_STORAGE_PORT:-5080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: modules/llm-agents-dotnet/Dockerfile
+    depends_on:
+      storage:
+        condition: service_healthy
+    environment:
+      CopiumCore__Demo: "true"
+      CopiumCore__UseSqlite: "true"
+      CopiumCore__UseLocalFixtureAgent: "true"
+      CopiumCore__SqlitePath: /app/data/copiumcore.db
+      Metagraph__BaseUrl: http://storage:8080
+    ports:
+      - "127.0.0.1:${COPIUM_API_PORT:-5000}:8080"
+    volumes:
+      - service-data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  console:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: modules/llm-agents-dotnet/Dockerfile
+      args:
+        COPIUM_PROJECT: CopiumCore.Console
+    depends_on:
+      api:
+        condition: service_healthy
+    command:
+      - CopiumCore.Console.dll
+      - --settings
+      - /app/console-settings.json
+      - --base-url
+      - http://api:8080
+
+volumes:
+  service-data:
+  fixture-memory:

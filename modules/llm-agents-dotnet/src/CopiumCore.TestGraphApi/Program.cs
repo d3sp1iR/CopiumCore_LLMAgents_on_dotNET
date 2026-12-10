@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 var app = TestGraphApp.Build(args);
@@ -42,7 +41,9 @@ public static class TestGraphApp
     }
 }
 
-public sealed record GraphWriteRequest(JsonElement Value, string ExpectedVersion, string OperationId);
+public sealed record GraphExpectedSource(string ObjectId, string Version);
+public sealed record GraphWriteRequest(JsonElement Value, string ExpectedVersion, string OperationId,
+    IReadOnlyList<GraphExpectedSource>? ExpectedSources = null);
 
 public sealed class GraphFixture
 {
@@ -67,7 +68,7 @@ public sealed class GraphFixture
         lock (gate)
         {
             if (!objects.TryGetValue(id, out var value)) return null;
-            return new { value.Id, value.Type, version = value.Version.ToString(), attributes = value.Attributes };
+            return new { value.Id, value.Type, version = value.Version.ToString(), attributes = new Dictionary<string, JsonElement>(value.Attributes, StringComparer.Ordinal) };
         }
     }
 
@@ -77,7 +78,9 @@ public sealed class GraphFixture
         {
             if (operations.TryGetValue(request.OperationId, out var prior)) return prior;
             if (!objects.TryGetValue(id, out var value)) return null;
-            if (value.Version.ToString() != request.ExpectedVersion)
+            if (value.Version.ToString() != request.ExpectedVersion ||
+                request.ExpectedSources?.Any(source => !objects.TryGetValue(source.ObjectId, out var observed) ||
+                    observed.Version.ToString() != source.Version) == true)
                 return new GraphChange(request.OperationId, id, field, value.Version.ToString(), false);
             value.Attributes[field] = request.Value.Clone();
             value.Version++;
